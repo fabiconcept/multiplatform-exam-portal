@@ -1,17 +1,48 @@
-import React from 'react';
-import { Routes, Route } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Navigate, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { useAuth } from './hooks/useAuth';
+import Sidebar from './components/Sidebar';
+import Login from './pages/Login';
+import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import Exams from './pages/Exams';
-import ExamDetail from './pages/ExamDetail';
-import Results from './pages/Results';
-import Login from './pages/Login';
-import Sidebar from './components/Sidebar';
+import ExamSetup from './pages/ExamSetup';
+import Practice from './pages/Practice';
+import SessionResult from './pages/SessionResult';
+import History from './pages/History';
 
-export default function App() {
-  const [isOnline, setIsOnline] = React.useState(navigator.onLine);
-  const [pendingSync, setPendingSync] = React.useState(0);
+function Splash() {
+  return (
+    <div className="flex h-screen items-center justify-center bg-background-50">
+      <div className="flex flex-col items-center gap-3">
+        <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary-500 text-2xl font-black text-neutral-900 shadow-glow">
+          E
+        </div>
+        <p className="text-sm text-neutral-500">Loading Examinery…</p>
+      </div>
+    </div>
+  );
+}
 
-  React.useEffect(() => {
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { user, isLoading } = useAuth();
+  const location = useLocation();
+  if (isLoading) return <Splash />;
+  if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
+  return <>{children}</>;
+}
+
+function PublicOnly({ children }: { children: React.ReactNode }) {
+  const { user, isLoading } = useAuth();
+  if (isLoading) return <Splash />;
+  if (user) return <Navigate to="/" replace />;
+  return <>{children}</>;
+}
+
+function AppLayout() {
+  const [isOnline, setIsOnline] = useState(navigator.onLine);
+
+  useEffect(() => {
     const handleOnline = () => setIsOnline(true);
     const handleOffline = () => setIsOnline(false);
     window.addEventListener('online', handleOnline);
@@ -24,18 +55,55 @@ export default function App() {
 
   return (
     <div className="flex h-screen">
-      <Sidebar isOnline={isOnline} pendingSync={pendingSync} />
-      <main className="flex-1 overflow-auto bg-gray-50">
-        <div className="p-6">
-          <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/" element={<Dashboard />} />
-            <Route path="/exams" element={<Exams />} />
-            <Route path="/exams/:id" element={<ExamDetail isOnline={isOnline} />} />
-            <Route path="/results" element={<Results setPendingSync={setPendingSync} />} />
-          </Routes>
-        </div>
+      <Sidebar isOnline={isOnline} />
+      <main className="flex-1 overflow-auto">
+        <Outlet />
       </main>
     </div>
+  );
+}
+
+export default function App() {
+  return (
+    <Routes>
+      <Route
+        path="/login"
+        element={
+          <PublicOnly>
+            <Login />
+          </PublicOnly>
+        }
+      />
+      <Route
+        path="/register"
+        element={
+          <PublicOnly>
+            <Register />
+          </PublicOnly>
+        }
+      />
+      <Route
+        path="/practice/:sessionId"
+        element={
+          <RequireAuth>
+            <Practice />
+          </RequireAuth>
+        }
+      />
+      <Route
+        element={
+          <RequireAuth>
+            <AppLayout />
+          </RequireAuth>
+        }
+      >
+        <Route path="/" element={<Dashboard />} />
+        <Route path="/exams" element={<Exams />} />
+        <Route path="/exams/:examId/setup" element={<ExamSetup />} />
+        <Route path="/results/:sessionId" element={<SessionResult />} />
+        <Route path="/history" element={<History />} />
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
   );
 }
