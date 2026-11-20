@@ -1,5 +1,5 @@
 {
-  "name": "@exam-portal/web",
+  "name": "examinery-students",
   "version": "0.1.0",
   "private": true,
   "scripts": {
@@ -12,9 +12,6 @@
   },
   "dependencies": {
     "@base-ui/react": "^1.8.0",
-    "@exam-portal/api-client": "*",
-    "@exam-portal/types": "*",
-    "@exam-portal/utils": "*",
     "@hookform/resolvers": "^5.9.1",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",

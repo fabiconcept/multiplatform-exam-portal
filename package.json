@@ -14,7 +14,8 @@
     "clean": "turbo run clean",
     "db:generate": "cd apps/backend && npx prisma generate",
     "db:migrate": "cd apps/backend && npx prisma migrate dev",
-    "db:seed": "cd apps/backend && npx prisma db seed"
+    "db:seed": "cd apps/backend && npx prisma db seed",
+    "postinstall": "node scripts/postinstall.js"
   },
   "devDependencies": {
     "turbo": "^2.0.0",
