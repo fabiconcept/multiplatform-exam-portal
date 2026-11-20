@@ -1,120 +1,303 @@
+// Types matching the live Rust API (apps/api) — same shapes as apps/web/src/lib/api.ts
+
+// ─── Shared utility types ────────────────────────────────────────────────────
+
 export type Role = 'STUDENT' | 'ADMIN';
 
-export type Difficulty = 'EASY' | 'MEDIUM' | 'HARD';
-
-export interface User {
-  id: string;
-  email: string;
-  name: string;
-  role: Role;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface Profile {
-  id: string;
-  userId: string;
-  avatar?: string;
-  school?: string;
-  level?: string;
-  bio?: string;
-}
-
-export interface Subject {
-  id: string;
-  name: string;
-  description?: string;
-  questionCount?: number;
-}
-
-export interface Question {
-  id: string;
-  subjectId: string;
-  text: string;
-  options: Option[];
-  correctAnswer: string;
-  explanation?: string;
-  difficulty: Difficulty;
-  createdAt: string;
-}
-
-export interface Option {
-  label: string;
-  text: string;
-}
-
-export interface Exam {
-  id: string;
-  title: string;
-  subjectId: string;
-  subject?: Subject;
-  durationMins: number;
-  totalQuestions: number;
-  isActive: boolean;
-  createdAt: string;
-}
-
-export interface ExamQuestion {
-  id: string;
-  examId: string;
-  questionId: string;
-  order: number;
-  question?: Question;
-}
-
-export interface ExamResult {
-  id: string;
-  userId: string;
-  examId: string;
-  exam?: Exam;
-  score: number;
-  totalQuestions: number;
-  percentage: number;
-  timeTakenMins?: number;
-  answers: Answer[];
-  completedAt: string;
-}
-
-export interface Answer {
-  questionId: string;
-  selectedAnswer: string;
-  isCorrect: boolean;
-}
-
-export interface AuthTokens {
-  accessToken: string;
-  refreshToken: string;
-}
-
-export interface LoginRequest {
-  email: string;
-  password: string;
-}
-
-export interface RegisterRequest {
-  name: string;
-  email: string;
-  password: string;
-}
-
-export interface ApiResponse<T> {
-  success: boolean;
-  data?: T;
-  error?: string;
-  message?: string;
-}
-
-export interface PaginatedResponse<T> extends ApiResponse<T[]> {
-  pagination: {
-    page: number;
-    limit: number;
-    total: number;
-    totalPages: number;
-  };
-}
-
-export interface RateLimitConfig {
+export type RateLimitConfig = {
   tier: 'critical' | 'strict' | 'medium' | 'lenient' | 'public';
   maxRequests: number;
   windowMs: number;
-}
+};
+
+// ─── Auth / User ─────────────────────────────────────────────────────────────
+
+export type User = {
+  id: string;
+  name: string;
+  email: string;
+  phone?: string;
+  school?: string;
+  target_exam?: string;
+  target_score?: string;
+  is_active: boolean;
+  is_banned: boolean;
+  ban_reason?: string;
+  role?: string;
+  email_verified: boolean;
+};
+
+export type UserSettings = {
+  user_id: string;
+  notifications: boolean;
+  email_updates: boolean;
+  sound_effects: boolean;
+  dark_mode: boolean;
+  auto_save: boolean;
+  show_explanations: boolean;
+  timer_warning: boolean;
+};
+
+export type AuthResponse = {
+  token: string;
+  user: User;
+};
+
+export type RegisterBody = {
+  name: string;
+  email: string;
+  password: string;
+  phone?: string;
+  school?: string;
+  target_exam?: string;
+};
+
+export type LoginBody = {
+  email: string;
+  password: string;
+  device_info?: string;
+};
+
+export type UsageStatus = {
+  total_used: number;
+  limit: number;
+  remaining: number;
+  is_activated: boolean;
+};
+
+export type TrackUsageResult = {
+  allowed: boolean;
+  is_activated: boolean;
+  total_used?: number;
+  limit?: number;
+  remaining?: number;
+  error?: string;
+};
+
+// ─── Catalog ─────────────────────────────────────────────────────────────────
+
+export type Exam = {
+  id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  total_questions: number;
+  time_limit_minutes: number;
+  min_subjects: number;
+  max_subjects: number;
+  is_active: boolean;
+  icon_url?: string;
+  filters?: string;
+  created_at: string;
+  subject_count?: number;
+  question_count?: number;
+};
+
+export type Subject = {
+  id: string;
+  exam_id: string;
+  name: string;
+  slug: string;
+  description?: string;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type Topic = {
+  id: string;
+  subject_id: string;
+  name: string;
+  slug: string;
+  is_active: boolean;
+  created_at: string;
+};
+
+export type ExamFilterValues = {
+  configured_filters: string[];
+  year?: string[];
+  year_of_study?: string[];
+  topic?: { id: string; name: string }[];
+  difficulty?: string[];
+};
+
+export type ExamListResponse = {
+  exams: Exam[];
+  total: number;
+};
+
+export type SubjectListResponse = {
+  subjects: Subject[];
+  total: number;
+};
+
+export type TopicListResponse = {
+  topics: Topic[];
+  total: number;
+};
+
+// ─── Exam sessions ───────────────────────────────────────────────────────────
+
+export type ExamSession = {
+  id: string;
+  user_id: string;
+  exam_type: string;
+  mode: string;
+  subjects: string;
+  question_count: number;
+  duration_minutes: number;
+  status: string;
+  started_at: number;
+  completed_at: number | null;
+  expires_at: number | null;
+  score: number | null;
+  total_correct: number | null;
+  total_answered: number | null;
+  time_spent_seconds: number | null;
+  filter_values?: string | null;
+};
+
+export type SessionQuestion = {
+  id: string;
+  question_text: string;
+  options: string[];
+  subject_name: string | null;
+  topic_name: string | null;
+  difficulty: string;
+  user_answer: string | null;
+  is_correct: boolean | null;
+};
+
+export type ResultQuestion = {
+  id: string;
+  question_text: string;
+  options: string[];
+  subject_name: string | null;
+  topic_name: string | null;
+  difficulty: string;
+  correct_answer: string;
+  explanation: string | null;
+  user_answer: string | null;
+  is_correct: boolean | null;
+};
+
+export type SessionResult = {
+  session: ExamSession;
+  total_correct: number;
+  total_answered: number;
+  score: number;
+  by_subject: { subject_name: string; correct: number; total: number; percentage: number }[];
+  by_difficulty: { difficulty: string; correct: number; total: number; percentage: number }[];
+  questions?: ResultQuestion[];
+};
+
+export type SessionWithQuestions = {
+  session: ExamSession;
+  questions: SessionQuestion[];
+};
+
+export type SessionListResponse = {
+  sessions: ExamSession[];
+  total: number;
+};
+
+export type CreateSessionBody = {
+  exam_type: string;
+  mode?: string;
+  subjects?: string[];
+  question_count?: number;
+  duration_minutes?: number;
+  filter_values?: Record<string, unknown>;
+};
+
+export type SubmitAnswerBody = {
+  question_id: string;
+  selected_answer: string;
+  time_spent_seconds?: number;
+};
+
+export type SubmitSessionBody = {
+  answers: SubmitAnswerBody[];
+  time_spent_seconds?: number;
+};
+
+export type SubmitAnswerResult = {
+  correct: boolean;
+  correct_answer: string;
+};
+
+export type UserStats = {
+  total_answered: number;
+  total_correct: number;
+  avg_score: number;
+  study_streak: number;
+  study_time_hours: number;
+  total_sessions: number;
+  bookmark_count: number;
+};
+
+// ─── Bookmarks ───────────────────────────────────────────────────────────────
+
+export type BookmarkedQuestion = {
+  id: string;
+  question_id: string;
+  question_text: string;
+  exam_type: string;
+  subject_name: string | null;
+  difficulty: string;
+  created_at: string;
+};
+
+export type BookmarkListResponse = {
+  bookmarks: BookmarkedQuestion[];
+  total: number;
+};
+
+// ─── Payments / activation ───────────────────────────────────────────────────
+
+export type PaymentInit = {
+  id: string;
+  reference: string;
+  amount: number;
+  currency: string;
+  status: string;
+  payment_url: string;
+};
+
+export type PaymentVerify = {
+  id: string;
+  reference: string;
+  status: string;
+  amount: number;
+  currency: string;
+  activated: boolean;
+  message: string;
+  key_code?: string;
+};
+
+export type PaymentStatus = {
+  id: string;
+  reference: string;
+  status: string;
+  amount: number;
+  currency: string;
+};
+
+export type ActivationKey = {
+  key_code: string | null;
+  exam_type?: string;
+  is_used?: boolean;
+  created_at?: string;
+  message?: string;
+};
+
+// ─── Messages ────────────────────────────────────────────────────────────────
+
+export type MessageResponse = {
+  message: string;
+  token?: string;
+};
+
+export type ActivateResponse = {
+  message: string;
+  user: User;
+};
