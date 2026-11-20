@@ -1,11 +1,13 @@
 {
   "extends": "../../tsconfig.json",
   "compilerOptions": {
-    "outDir": "./dist",
     "jsx": "react-native",
     "lib": ["ES2022"],
-    "moduleResolution": "node"
+    "moduleResolution": "node",
+    "noEmit": true,
+    "resolveJsonModule": true,
+    "skipLibCheck": true
   },
-  "include": ["src"],
+  "include": ["App.tsx", "src"],
   "exclude": ["node_modules"]
 }

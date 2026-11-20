@@ -1,31 +1,27 @@
 {
   "expo": {
-    "name": "Fabi CBT",
-    "slug": "fabi-cbt",
+    "name": "Examinery",
+    "slug": "examinery",
     "version": "1.0.0",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
     "splash": {
-      "image": "./assets/splash.png",
       "resizeMode": "contain",
-      "backgroundColor": "#1e40af"
+      "backgroundColor": "#F5C518"
     },
     "assetBundlePatterns": ["**/*"],
     "ios": {
       "supportsTablet": true,
-      "bundleIdentifier": "com.fabicbt.app"
+      "bundleIdentifier": "com.examinery.app"
     },
     "android": {
       "adaptiveIcon": {
-        "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#1e40af"
+        "backgroundColor": "#F5C518"
       },
-      "package": "com.fabicbt.app"
+      "package": "com.examinery.app"
     },
     "web": {
-      "favicon": "./assets/favicon.png"
-    },
-    "plugins": ["expo-router"]
+      "bundler": "metro"
+    }
   }
 }
