@@ -1,33 +1,81 @@
-import React, { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
-import { createApiClient } from '@exam-portal/api-client';
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { api } from '../lib/api';
 import type { Exam } from '@exam-portal/types';
 
-const api = createApiClient({ baseUrl: 'http://localhost:4000' });
-
 export default function Exams() {
+  const navigate = useNavigate();
   const [exams, setExams] = useState<Exam[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    api.exams.list().then(res => {
-      if (res.success && res.data) setExams(res.data);
-    });
+  const load = useCallback(async () => {
+    setError(null);
+    try {
+      const res = await api.exams.list();
+      setExams(res.exams.filter((e) => e.is_active));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not load exams');
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  if (loading) {
+    return (
+      <div className="flex h-full items-center justify-center">
+        <p className="text-sm text-neutral-500">Loading exams…</p>
+      </div>
+    );
+  }
+
   return (
-    <div>
-      <h2 className="text-2xl font-bold mb-6">Exams</h2>
-      <div className="space-y-3">
-        {exams.map(exam => (
-          <Link key={exam.id} to={`/exams/${exam.id}`} className="block bg-white p-4 rounded-lg shadow-sm hover:shadow-md transition-shadow">
-            <div className="flex justify-between items-center">
-              <div>
-                <h3 className="font-semibold">{exam.title}</h3>
-                <p className="text-sm text-gray-500">{exam.totalQuestions} questions · {exam.durationMins} minutes</p>
-              </div>
-              <button className="bg-blue-600 text-white px-4 py-2 rounded-lg text-sm">Start</button>
+    <div className="mx-auto max-w-4xl px-8 py-8">
+      <h2 className="text-2xl font-extrabold text-neutral-900">Exams</h2>
+      <p className="mt-1 text-sm text-neutral-500">
+        Pick an exam to configure and start a session.
+      </p>
+
+      {error && (
+        <div className="mt-6 rounded-xl bg-error-50 px-5 py-4 text-sm font-medium text-error-700">
+          <p>{error}</p>
+          <button onClick={() => void load()} className="mt-2 font-bold text-error-600 underline">
+            Retry
+          </button>
+        </div>
+      )}
+
+      {!error && exams.length === 0 && (
+        <p className="mt-16 text-center text-neutral-500">No exams available yet</p>
+      )}
+
+      <div className="mt-6 space-y-4">
+        {exams.map((exam) => (
+          <button
+            key={exam.id}
+            onClick={() => navigate(`/exams/${exam.id}/setup`)}
+            className="group w-full rounded-2xl bg-white p-6 text-left shadow-card transition-shadow hover:shadow-card-hover"
+          >
+            <span className="inline-block rounded-full bg-primary-100 px-2.5 py-1 text-[11px] font-extrabold tracking-wide text-primary-800">
+              {exam.slug.split('-')[0].toUpperCase()}
+            </span>
+            <h3 className="mt-3 text-lg font-extrabold text-neutral-900">{exam.name}</h3>
+            {exam.description && (
+              <p className="mt-1.5 line-clamp-2 text-sm text-neutral-600">{exam.description}</p>
+            )}
+            <div className="mt-3 flex flex-wrap gap-5 text-[13px] font-medium text-neutral-700">
+              <span>📝 {exam.total_questions} questions</span>
+              <span>⏱ {exam.time_limit_minutes} min</span>
+              {exam.subject_count ? <span>📖 {exam.subject_count} subjects</span> : null}
             </div>
-          </Link>
+            <span className="mt-4 inline-block text-sm font-bold text-accent-600 opacity-0 transition-opacity group-hover:opacity-100">
+              Configure & start →
+            </span>
+          </button>
         ))}
       </div>
     </div>
