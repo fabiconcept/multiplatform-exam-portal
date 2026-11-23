@@ -1,12 +1,12 @@
 use actix_web::{web, HttpResponse, HttpRequest};
 use bcrypt::{hash, verify, DEFAULT_COST};
-use jsonwebtoken::{encode, decode, Header, Validation, EncodingKey, DecodingKey};
+use jsonwebtoken::{encode, decode, Header, EncodingKey, DecodingKey};
 use uuid::Uuid;
 use chrono::Utc;
-use sqlx::FromRow;
 
 use crate::AppState;
-use crate::models::{RegisterRequest, LoginRequest, AuthResponse, UserResponse, User, Claims, ForgotPasswordRequest, ResetPasswordRequest, PasswordReset, EmailVerification, VerifyEmailRequest, SendVerificationRequest, TrackUsageRequest, UsageStatusResponse, UpdateProfileRequest, UpdatePasswordRequest, UpdateSettingsRequest, UserSettings, ExamWithCounts, Subject, Topic, ExamSession, CreateSessionRequest, SessionResponse, SessionQuestion, SubmitAnswerRequest, SubmitAllRequest, SessionResult, SubjectResult, DifficultyResult, ExamAnswer, Bookmark, CreateBookmarkRequest, BookmarkedQuestion, UserStats, ActivateRequest, ActivationResponse, ActivationKey};
+use crate::database::{FromRow, opt_str, opt_bool};
+use crate::models::{RegisterRequest, LoginRequest, AuthResponse, UserResponse, User, Claims, ForgotPasswordRequest, ResetPasswordRequest, PasswordReset, EmailVerification, VerifyEmailRequest, SendVerificationRequest, TrackUsageRequest, UsageStatusResponse, UpdateProfileRequest, UpdatePasswordRequest, UpdateSettingsRequest, UserSettings, ExamWithCounts, SubjectWithCount, Topic, ExamSession, CreateSessionRequest, SessionResponse, SessionQuestion, SubmitAnswerRequest, SubmitAllRequest, SessionResult, ResultQuestion, SubjectResult, DifficultyResult, ExamAnswer, CreateBookmarkRequest, BookmarkedQuestion, UserStats, ActivateRequest, ActivationKey};
 use crate::middleware::auth::require_active_user;
 
 fn validate_password(password: &str) -> Result<(), &'static str> {
@@ -25,6 +25,10 @@ fn validate_password(password: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn naive_dt_str(dt: chrono::NaiveDateTime) -> String {
+    dt.format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
 pub async fn register(
     data: web::Data<AppState>,
     body: web::Json<RegisterRequest>,
@@ -40,9 +44,7 @@ pub async fn register(
         return HttpResponse::BadRequest().json(serde_json::json!({ "error": msg }));
     }
 
-    let existing = sqlx::query_as::<_, User>("SELECT * FROM users WHERE email = ?")
-        .bind(&email)
-        .fetch_optional(&data.db)
+    let existing = data.db.fetch_optional::<User>("SELECT * FROM users WHERE email = ?", libsql::params![email.clone()])
         .await;
 
     if let Ok(Some(_)) = existing {
@@ -59,28 +61,16 @@ pub async fn register(
     };
 
     let id = Uuid::new_v4().to_string();
-    let now = Utc::now().naive_utc();
+    let now = naive_dt_str(Utc::now().naive_utc());
 
-    let result = sqlx::query(
-        "INSERT INTO users (id, name, email, password_hash, phone, school, target_exam, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)"
-    )
-    .bind(&id)
-    .bind(&body.name)
-    .bind(&email)
-    .bind(&password_hash)
-    .bind(&body.phone)
-    .bind(&body.school)
-    .bind(&body.target_exam)
-    .bind(now)
-    .bind(now)
-    .execute(&data.db)
-    .await;
+    let result = data.db.execute(
+        "INSERT INTO users (id, name, email, password_hash, phone, school, target_exam, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
+        libsql::params![id.clone(), body.name.clone(), email.clone(), password_hash.clone(), opt_str(body.phone.clone()), opt_str(body.school.clone()), opt_str(body.target_exam.clone()), now.clone(), now.clone()],
+    ).await;
 
     match result {
         Ok(_) => {
-            let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
-                .bind(&id)
-                .fetch_one(&data.db)
+            let user = data.db.fetch_one::<User>("SELECT * FROM users WHERE id = ?", libsql::params![id.clone()])
                 .await
                 .unwrap();
 
@@ -88,19 +78,12 @@ pub async fn register(
 
             let verification_token = Uuid::new_v4().to_string();
             let verification_id = Uuid::new_v4().to_string();
-            let expires_at = Utc::now().naive_utc() + chrono::Duration::hours(24);
+            let expires_at = naive_dt_str(Utc::now().naive_utc() + chrono::Duration::hours(24));
 
-            let _ = sqlx::query(
-                "INSERT INTO email_verifications (id, user_id, email, token, expires_at, verified, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)"
-            )
-            .bind(&verification_id)
-            .bind(&id)
-            .bind(&body.email)
-            .bind(&verification_token)
-            .bind(expires_at)
-            .bind(now)
-            .execute(&data.db)
-            .await;
+            let _ = data.db.execute(
+                "INSERT INTO email_verifications (id, user_id, email, token, expires_at, verified, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
+                libsql::params![verification_id.clone(), id.clone(), body.email.clone(), verification_token.clone(), expires_at.clone(), now.clone()],
+            ).await;
 
             if let Err(e) = send_verification_email(&data.config, &body.email, &verification_token, &body.name).await {
                 log::error!("Failed to send verification email: {}", e);
@@ -124,9 +107,7 @@ pub async fn login(
     data: web::Data<AppState>,
     body: web::Json<LoginRequest>,
 ) -> HttpResponse {
-    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE email = ?")
-        .bind(&body.email)
-        .fetch_optional(&data.db)
+    let user = data.db.fetch_optional::<User>("SELECT * FROM users WHERE email = ?", libsql::params![body.email.clone()])
         .await;
 
     match user {
@@ -178,9 +159,7 @@ pub async fn me(
         })),
     };
 
-    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
-        .bind(&user_id)
-        .fetch_optional(&data.db)
+    let user = data.db.fetch_optional::<User>("SELECT * FROM users WHERE id = ?", libsql::params![user_id.clone()])
         .await;
 
     match user {
@@ -226,28 +205,20 @@ pub async fn forgot_password(
     data: web::Data<AppState>,
     body: web::Json<ForgotPasswordRequest>,
 ) -> HttpResponse {
-    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE email = ?")
-        .bind(&body.email)
-        .fetch_optional(&data.db)
+    let user = data.db.fetch_optional::<User>("SELECT * FROM users WHERE email = ?", libsql::params![body.email.clone()])
         .await;
 
     match user {
         Ok(Some(_user)) => {
             let token = Uuid::new_v4().to_string();
             let id = Uuid::new_v4().to_string();
-            let now = Utc::now().naive_utc();
-            let expires_at = Utc::now().naive_utc() + chrono::Duration::hours(1);
+            let now = naive_dt_str(Utc::now().naive_utc());
+            let expires_at = naive_dt_str(Utc::now().naive_utc() + chrono::Duration::hours(1));
 
-            let _ = sqlx::query(
-                "INSERT INTO password_resets (id, user_id, token, expires_at, used, created_at) VALUES (?, ?, ?, ?, 0, ?)"
-            )
-            .bind(&id)
-            .bind(&_user.id)
-            .bind(&token)
-            .bind(expires_at)
-            .bind(now)
-            .execute(&data.db)
-            .await;
+            let _ = data.db.execute(
+                "INSERT INTO password_resets (id, user_id, token, expires_at, used, created_at) VALUES (?, ?, ?, ?, 0, ?)",
+                libsql::params![id.clone(), _user.id.clone(), token.clone(), expires_at.clone(), now.clone()],
+            ).await;
 
             if let Err(e) = send_password_reset_email(&data.config, &body.email, &token, &_user.name).await {
                 log::error!("Failed to send password reset email: {}", e);
@@ -273,12 +244,10 @@ pub async fn reset_password(
     data: web::Data<AppState>,
     body: web::Json<ResetPasswordRequest>,
 ) -> HttpResponse {
-    let reset = sqlx::query_as::<_, PasswordReset>(
-        "SELECT * FROM password_resets WHERE token = ? AND used = 0 AND expires_at > datetime('now')"
-    )
-    .bind(&body.token)
-    .fetch_optional(&data.db)
-    .await;
+    let reset = data.db.fetch_optional::<PasswordReset>(
+        "SELECT * FROM password_resets WHERE token = ? AND used = 0 AND expires_at > datetime('now')",
+        libsql::params![body.token.clone()],
+    ).await;
 
     match reset {
         Ok(Some(reset_record)) => {
@@ -292,19 +261,17 @@ pub async fn reset_password(
                 })),
             };
 
-            let now = Utc::now().naive_utc();
+            let now = naive_dt_str(Utc::now().naive_utc());
 
-            let _ = sqlx::query("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
-                .bind(&password_hash)
-                .bind(now)
-                .bind(&reset_record.user_id)
-                .execute(&data.db)
-                .await;
+            let _ = data.db.execute(
+                "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+                libsql::params![password_hash.clone(), now.clone(), reset_record.user_id.clone()],
+            ).await;
 
-            let _ = sqlx::query("UPDATE password_resets SET used = 1 WHERE id = ?")
-                .bind(&reset_record.id)
-                .execute(&data.db)
-                .await;
+            let _ = data.db.execute(
+                "UPDATE password_resets SET used = 1 WHERE id = ?",
+                libsql::params![reset_record.id.clone()],
+            ).await;
 
             HttpResponse::Ok().json(serde_json::json!({
                 "message": "Password has been reset successfully"
@@ -432,29 +399,20 @@ pub async fn send_verification(
     data: web::Data<AppState>,
     body: web::Json<SendVerificationRequest>,
 ) -> HttpResponse {
-    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE email = ?")
-        .bind(&body.email)
-        .fetch_optional(&data.db)
+    let user = data.db.fetch_optional::<User>("SELECT * FROM users WHERE email = ?", libsql::params![body.email.clone()])
         .await;
 
     match user {
         Ok(Some(user)) => {
             let token = Uuid::new_v4().to_string();
             let id = Uuid::new_v4().to_string();
-            let now = Utc::now().naive_utc();
-            let expires_at = Utc::now().naive_utc() + chrono::Duration::hours(24);
+            let now = naive_dt_str(Utc::now().naive_utc());
+            let expires_at = naive_dt_str(Utc::now().naive_utc() + chrono::Duration::hours(24));
 
-            let _ = sqlx::query(
-                "INSERT INTO email_verifications (id, user_id, email, token, expires_at, verified, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)"
-            )
-            .bind(&id)
-            .bind(&user.id)
-            .bind(&user.email)
-            .bind(&token)
-            .bind(expires_at)
-            .bind(now)
-            .execute(&data.db)
-            .await;
+            let _ = data.db.execute(
+                "INSERT INTO email_verifications (id, user_id, email, token, expires_at, verified, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
+                libsql::params![id.clone(), user.id.clone(), user.email.clone(), token.clone(), expires_at.clone(), now.clone()],
+            ).await;
 
             if let Err(e) = send_verification_email(&data.config, &user.email, &token, &user.name).await {
                 log::error!("Send verification email error: {}", e);
@@ -480,19 +438,17 @@ pub async fn verify_email(
     data: web::Data<AppState>,
     body: web::Json<VerifyEmailRequest>,
 ) -> HttpResponse {
-    let verification = sqlx::query_as::<_, EmailVerification>(
-        "SELECT * FROM email_verifications WHERE token = ? AND verified = 0 AND expires_at > datetime('now')"
-    )
-    .bind(&body.token)
-    .fetch_optional(&data.db)
-    .await;
+    let verification = data.db.fetch_optional::<EmailVerification>(
+        "SELECT * FROM email_verifications WHERE token = ? AND verified = 0 AND expires_at > datetime('now')",
+        libsql::params![body.token.clone()],
+    ).await;
 
     match verification {
         Ok(Some(verification_record)) => {
-            let _ = sqlx::query("UPDATE email_verifications SET verified = 1 WHERE id = ?")
-                .bind(&verification_record.id)
-                .execute(&data.db)
-                .await;
+            let _ = data.db.execute(
+                "UPDATE email_verifications SET verified = 1 WHERE id = ?",
+                libsql::params![verification_record.id.clone()],
+            ).await;
 
             HttpResponse::Ok().json(serde_json::json!({
                 "message": "Email verified successfully"
@@ -521,12 +477,10 @@ pub async fn check_verification_status(
         })),
     };
 
-    let verification = sqlx::query_as::<_, EmailVerification>(
-        "SELECT * FROM email_verifications WHERE user_id = ? AND verified = 1 ORDER BY created_at DESC LIMIT 1"
-    )
-    .bind(&user_id)
-    .fetch_optional(&data.db)
-    .await;
+    let verification = data.db.fetch_optional::<EmailVerification>(
+        "SELECT * FROM email_verifications WHERE user_id = ? AND verified = 1 ORDER BY created_at DESC LIMIT 1",
+        libsql::params![user_id.clone()],
+    ).await;
 
     match verification {
         Ok(Some(_)) => HttpResponse::Ok().json(serde_json::json!({
@@ -558,25 +512,17 @@ pub async fn track_usage(
         })),
     };
 
-    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
-        .bind(&user_id)
-        .fetch_optional(&data.db)
+    let user = data.db.fetch_optional::<User>("SELECT * FROM users WHERE id = ?", libsql::params![user_id.clone()])
         .await;
 
     match user {
         Ok(Some(u)) if u.is_active => {
             let id = Uuid::new_v4().to_string();
-            let now = Utc::now().naive_utc();
-            let _ = sqlx::query(
-                "INSERT INTO question_usage (id, user_id, question_key, exam_type, accessed_at) VALUES (?, ?, ?, ?, ?)"
-            )
-            .bind(&id)
-            .bind(&user_id)
-            .bind(&body.question_key)
-            .bind(&body.exam_type)
-            .bind(now)
-            .execute(&data.db)
-            .await;
+            let now = naive_dt_str(Utc::now().naive_utc());
+            let _ = data.db.execute(
+                "INSERT OR IGNORE INTO question_usage (id, user_id, question_key, exam_type, accessed_at) VALUES (?, ?, ?, ?, ?)",
+                libsql::params![id.clone(), user_id.clone(), body.question_key.clone(), body.exam_type.clone(), now.clone()],
+            ).await;
 
             HttpResponse::Ok().json(serde_json::json!({
                 "allowed": true,
@@ -584,13 +530,32 @@ pub async fn track_usage(
             }))
         }
         Ok(Some(_)) => {
-            let count = sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM question_usage WHERE user_id = ?"
+            // Idempotent per (user, question): a reload must not burn a second
+            // free credit for the same question.
+            let already_used: i64 = data.db.fetch_scalar::<i64>(
+                "SELECT COUNT(*) FROM question_usage WHERE user_id = ? AND question_key = ?",
+                libsql::params![user_id.clone(), body.question_key.clone()],
             )
-            .bind(&user_id)
-            .fetch_one(&data.db)
             .await
             .unwrap_or(0);
+
+            let count = data.db.fetch_scalar::<i64>(
+                "SELECT COUNT(*) FROM question_usage WHERE user_id = ?",
+                libsql::params![user_id.clone()],
+            )
+            .await
+            .unwrap_or(0);
+
+            if already_used > 0 {
+                // Already credited this question — allow without consuming more.
+                return HttpResponse::Ok().json(serde_json::json!({
+                    "allowed": true,
+                    "is_activated": false,
+                    "total_used": count,
+                    "limit": FREE_QUESTION_LIMIT,
+                    "remaining": (FREE_QUESTION_LIMIT - count).max(0),
+                }));
+            }
 
             if count >= FREE_QUESTION_LIMIT {
                 return HttpResponse::Forbidden().json(serde_json::json!({
@@ -603,24 +568,19 @@ pub async fn track_usage(
             }
 
             let id = Uuid::new_v4().to_string();
-            let now = Utc::now().naive_utc();
-            let _ = sqlx::query(
-                "INSERT INTO question_usage (id, user_id, question_key, exam_type, accessed_at) VALUES (?, ?, ?, ?, ?)"
-            )
-            .bind(&id)
-            .bind(&user_id)
-            .bind(&body.question_key)
-            .bind(&body.exam_type)
-            .bind(now)
-            .execute(&data.db)
-            .await;
+            let now = naive_dt_str(Utc::now().naive_utc());
+            let _ = data.db.execute(
+                "INSERT OR IGNORE INTO question_usage (id, user_id, question_key, exam_type, accessed_at) VALUES (?, ?, ?, ?, ?)",
+                libsql::params![id.clone(), user_id.clone(), body.question_key.clone(), body.exam_type.clone(), now.clone()],
+            ).await;
 
+            let new_count = count + 1;
             HttpResponse::Ok().json(serde_json::json!({
                 "allowed": true,
                 "is_activated": false,
-                "total_used": count + 1,
+                "total_used": new_count,
                 "limit": FREE_QUESTION_LIMIT,
-                "remaining": FREE_QUESTION_LIMIT - count - 1,
+                "remaining": (FREE_QUESTION_LIMIT - new_count).max(0),
             }))
         }
         Ok(None) => HttpResponse::Unauthorized().json(serde_json::json!({
@@ -646,9 +606,7 @@ pub async fn usage_status(
         })),
     };
 
-    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
-        .bind(&user_id)
-        .fetch_optional(&data.db)
+    let user = data.db.fetch_optional::<User>("SELECT * FROM users WHERE id = ?", libsql::params![user_id.clone()])
         .await;
 
     match user {
@@ -661,11 +619,10 @@ pub async fn usage_status(
             })
         }
         Ok(Some(_)) => {
-            let count = sqlx::query_scalar::<_, i64>(
-                "SELECT COUNT(*) FROM question_usage WHERE user_id = ?"
+            let count = data.db.fetch_scalar::<i64>(
+                "SELECT COUNT(*) FROM question_usage WHERE user_id = ?",
+                libsql::params![user_id.clone()],
             )
-            .bind(&user_id)
-            .fetch_one(&data.db)
             .await
             .unwrap_or(0);
 
@@ -700,28 +657,21 @@ pub async fn update_profile(
         })),
     };
 
-    let now = Utc::now().naive_utc();
+    let now = naive_dt_str(Utc::now().naive_utc());
 
-    let result = sqlx::query(
-        "UPDATE users SET name = COALESCE(?, name), phone = COALESCE(?, phone), school = COALESCE(?, school), target_exam = COALESCE(?, target_exam), target_score = COALESCE(?, target_score), updated_at = ? WHERE id = ?"
-    )
-    .bind(&body.name)
-    .bind(&body.phone)
-    .bind(&body.school)
-    .bind(&body.target_exam)
-    .bind(&body.target_score)
-    .bind(now)
-    .bind(&user_id)
-    .execute(&data.db)
-    .await;
+    let result = data.db.execute(
+        "UPDATE users SET name = COALESCE(?, name), phone = COALESCE(?, phone), school = COALESCE(?, school), target_exam = COALESCE(?, target_exam), target_score = COALESCE(?, target_score), updated_at = ? WHERE id = ?",
+        libsql::params![opt_str(body.name.clone()), opt_str(body.phone.clone()), opt_str(body.school.clone()), opt_str(body.target_exam.clone()), opt_str(body.target_score.clone()), now.clone(), user_id.clone()],
+    ).await;
 
     match result {
         Ok(_) => {
-            let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
-                .bind(&user_id)
-                .fetch_one(&data.db)
-                .await
-                .unwrap();
+            let user = data.db.fetch_one::<User>(
+                "SELECT * FROM users WHERE id = ?",
+                libsql::params![user_id.clone()],
+            )
+            .await
+            .unwrap();
 
             HttpResponse::Ok().json(UserResponse::from_user_with_verification(user, &data.db).await)
         }
@@ -746,9 +696,7 @@ pub async fn update_password(
         })),
     };
 
-    let user = sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ?")
-        .bind(&user_id)
-        .fetch_optional(&data.db)
+    let user = data.db.fetch_optional::<User>("SELECT * FROM users WHERE id = ?", libsql::params![user_id.clone()])
         .await;
 
     match user {
@@ -770,13 +718,11 @@ pub async fn update_password(
                 })),
             };
 
-            let now = Utc::now().naive_utc();
-            let _ = sqlx::query("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?")
-                .bind(&password_hash)
-                .bind(now)
-                .bind(&user_id)
-                .execute(&data.db)
-                .await;
+            let now = naive_dt_str(Utc::now().naive_utc());
+            let _ = data.db.execute(
+                "UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?",
+                libsql::params![password_hash.clone(), now.clone(), user_id.clone()],
+            ).await;
 
             HttpResponse::Ok().json(serde_json::json!({
                 "message": "Password updated successfully"
@@ -812,29 +758,23 @@ pub async fn get_settings(
         }));
     }
 
-    let settings = sqlx::query_as::<_, UserSettings>(
-        "SELECT * FROM user_settings WHERE user_id = ?"
-    )
-    .bind(&user_id)
-    .fetch_optional(&data.db)
-    .await;
+    let settings = data.db.fetch_optional::<UserSettings>(
+        "SELECT * FROM user_settings WHERE user_id = ?",
+        libsql::params![user_id.clone()],
+    ).await;
 
     match settings {
         Ok(Some(s)) => HttpResponse::Ok().json(s),
         Ok(None) => {
-            let id = Uuid::new_v4().to_string();
-            let _ = sqlx::query(
-                "INSERT INTO user_settings (user_id, notifications, email_updates, sound_effects, dark_mode, auto_save, show_explanations, timer_warning) VALUES (?, 1, 0, 1, 0, 1, 1, 1)"
-            )
-            .bind(&user_id)
-            .execute(&data.db)
-            .await;
+            let _ = data.db.execute(
+                "INSERT INTO user_settings (user_id, notifications, email_updates, sound_effects, dark_mode, auto_save, show_explanations, timer_warning) VALUES (?, 1, 0, 1, 0, 1, 1, 1)",
+                libsql::params![user_id.clone()],
+            ).await;
 
-            let settings = sqlx::query_as::<_, UserSettings>(
-                "SELECT * FROM user_settings WHERE user_id = ?"
+            let settings = data.db.fetch_one::<UserSettings>(
+                "SELECT * FROM user_settings WHERE user_id = ?",
+                libsql::params![user_id.clone()],
             )
-            .bind(&user_id)
-            .fetch_one(&data.db)
             .await
             .unwrap();
 
@@ -868,34 +808,22 @@ pub async fn update_settings(
         }));
     }
 
-    let _ = sqlx::query(
-        "INSERT INTO user_settings (user_id, notifications, email_updates, sound_effects, dark_mode, auto_save, show_explanations, timer_warning) VALUES (?, 1, 0, 1, 0, 1, 1, 1) ON CONFLICT(user_id) DO NOTHING"
-    )
-    .bind(&user_id)
-    .execute(&data.db)
-    .await;
+    let _ = data.db.execute(
+        "INSERT INTO user_settings (user_id, notifications, email_updates, sound_effects, dark_mode, auto_save, show_explanations, timer_warning) VALUES (?, 1, 0, 1, 0, 1, 1, 1) ON CONFLICT(user_id) DO NOTHING",
+        libsql::params![user_id.clone()],
+    ).await;
 
-    let result = sqlx::query(
-        "UPDATE user_settings SET notifications = COALESCE(?, notifications), email_updates = COALESCE(?, email_updates), sound_effects = COALESCE(?, sound_effects), dark_mode = COALESCE(?, dark_mode), auto_save = COALESCE(?, auto_save), show_explanations = COALESCE(?, show_explanations), timer_warning = COALESCE(?, timer_warning) WHERE user_id = ?"
-    )
-    .bind(body.notifications)
-    .bind(body.email_updates)
-    .bind(body.sound_effects)
-    .bind(body.dark_mode)
-    .bind(body.auto_save)
-    .bind(body.show_explanations)
-    .bind(body.timer_warning)
-    .bind(&user_id)
-    .execute(&data.db)
-    .await;
+    let result = data.db.execute(
+        "UPDATE user_settings SET notifications = COALESCE(?, notifications), email_updates = COALESCE(?, email_updates), sound_effects = COALESCE(?, sound_effects), dark_mode = COALESCE(?, dark_mode), auto_save = COALESCE(?, auto_save), show_explanations = COALESCE(?, show_explanations), timer_warning = COALESCE(?, timer_warning) WHERE user_id = ?",
+        libsql::params![opt_bool(body.notifications), opt_bool(body.email_updates), opt_bool(body.sound_effects), opt_bool(body.dark_mode), opt_bool(body.auto_save), opt_bool(body.show_explanations), opt_bool(body.timer_warning), user_id.clone()],
+    ).await;
 
     match result {
         Ok(_) => {
-            let settings = sqlx::query_as::<_, UserSettings>(
-                "SELECT * FROM user_settings WHERE user_id = ?"
+            let settings = data.db.fetch_one::<UserSettings>(
+                "SELECT * FROM user_settings WHERE user_id = ?",
+                libsql::params![user_id.clone()],
             )
-            .bind(&user_id)
-            .fetch_one(&data.db)
             .await
             .unwrap();
 
@@ -915,11 +843,10 @@ pub async fn update_settings(
 // ---------------------------------------------------------------------------
 
 pub async fn list_public_exams(data: web::Data<AppState>) -> HttpResponse {
-    let exams = sqlx::query_as::<_, ExamWithCounts>(
+    let exams = data.db.fetch_all::<ExamWithCounts>(
         "SELECT e.id, e.name, e.slug, e.description, e.total_questions, e.time_limit_minutes, e.min_subjects, e.max_subjects, e.is_active, e.icon_url, e.filters, e.created_at, (SELECT COUNT(*) FROM subjects WHERE exam_id = e.id AND is_active = 1) AS subject_count, (SELECT COUNT(*) FROM questions WHERE exam_type = e.slug AND is_active = 1) AS question_count FROM exams e WHERE e.is_active = 1 ORDER BY e.created_at DESC",
-    )
-    .fetch_all(&data.db)
-    .await;
+        libsql::params![],
+    ).await;
 
     match exams {
         Ok(exams) => HttpResponse::Ok().json(serde_json::json!({
@@ -941,12 +868,12 @@ pub async fn list_public_exam_subjects(
 ) -> HttpResponse {
     let exam_id = path.into_inner();
 
-    let subjects = sqlx::query_as::<_, Subject>(
-        "SELECT * FROM subjects WHERE exam_id = ? AND is_active = 1 ORDER BY name",
-    )
-    .bind(&exam_id)
-    .fetch_all(&data.db)
-    .await;
+    let subjects = data.db.fetch_all::<SubjectWithCount>(
+        "SELECT s.id, s.exam_id, s.name, s.slug, s.description, s.is_active, s.created_at,
+                (SELECT COUNT(*) FROM questions q WHERE q.subject_id = s.id AND q.is_active = 1) AS question_count
+         FROM subjects s WHERE s.exam_id = ? AND s.is_active = 1 ORDER BY s.name",
+        libsql::params![exam_id.clone()],
+    ).await;
 
     match subjects {
         Ok(subjects) => HttpResponse::Ok().json(serde_json::json!({
@@ -968,12 +895,10 @@ pub async fn list_public_subject_topics(
 ) -> HttpResponse {
     let subject_id = path.into_inner();
 
-    let topics = sqlx::query_as::<_, Topic>(
+    let topics = data.db.fetch_all::<Topic>(
         "SELECT * FROM topics WHERE subject_id = ? AND is_active = 1 ORDER BY name",
-    )
-    .bind(&subject_id)
-    .fetch_all(&data.db)
-    .await;
+        libsql::params![subject_id.clone()],
+    ).await;
 
     match topics {
         Ok(topics) => HttpResponse::Ok().json(serde_json::json!({
@@ -1023,12 +948,10 @@ pub async fn activate_account(
     let key_code = body.key_code.trim().to_uppercase();
 
     // Find the activation key
-    let key = sqlx::query_as::<_, ActivationKey>(
+    let key = data.db.fetch_optional::<ActivationKey>(
         "SELECT * FROM activation_keys WHERE key_code = ? AND is_active = 1",
-    )
-    .bind(&key_code)
-    .fetch_optional(&data.db)
-    .await;
+        libsql::params![key_code.clone()],
+    ).await;
 
     match key {
         Ok(Some(key)) => {
@@ -1042,15 +965,13 @@ pub async fn activate_account(
             }
 
             // Atomic check and increment to prevent race condition
-            let increment_result = sqlx::query(
+            let increment_result = data.db.execute(
                 "UPDATE activation_keys SET used_count = used_count + 1 WHERE id = ? AND used_count < max_uses AND is_active = 1",
-            )
-            .bind(&key.id)
-            .execute(&data.db)
-            .await;
+                libsql::params![key.id.clone()],
+            ).await;
 
             match increment_result {
-                Ok(result) if result.rows_affected() == 0 => {
+                Ok(rows_affected) if rows_affected == 0 => {
                     return HttpResponse::BadRequest().json(serde_json::json!({
                         "error": "Activation key has no remaining uses"
                     }));
@@ -1065,37 +986,32 @@ pub async fn activate_account(
             }
 
             // Activate user
-            let now = Utc::now().naive_utc();
-            let result = sqlx::query(
+            let now = naive_dt_str(Utc::now().naive_utc());
+            let result = data.db.execute(
                 "UPDATE users SET is_active = 1, updated_at = ? WHERE id = ?",
-            )
-            .bind(now)
-            .bind(&user_id)
-            .execute(&data.db)
-            .await;
+                libsql::params![now.clone(), user_id.clone()],
+            ).await;
 
             match result {
                 Ok(_) => {
                     // Fetch updated user
-                    if let Ok(updated_user) = sqlx::query_as::<_, User>(
+                    if let Ok(updated_user) = data.db.fetch_one::<User>(
                         "SELECT * FROM users WHERE id = ?",
-                    )
-                    .bind(&user_id)
-                    .fetch_one(&data.db)
-                    .await
+                        libsql::params![user_id.clone()],
+                    ).await
                     {
                         let resp = UserResponse::from_user_with_verification(updated_user, &data.db).await;
                         HttpResponse::Ok().json(serde_json::json!({
                             "message": "Account activated successfully",
                             "user": resp,
                             "exam_type": key.exam_type,
-                            "activated_at": now.to_string(),
+                            "activated_at": now,
                         }))
                     } else {
                         HttpResponse::Ok().json(serde_json::json!({
                             "message": "Account activated successfully",
                             "exam_type": key.exam_type,
-                            "activated_at": now.to_string(),
+                            "activated_at": now,
                         }))
                     }
                 }
@@ -1128,12 +1044,10 @@ pub async fn check_activation_status(
         None => return HttpResponse::Unauthorized().json(serde_json::json!({"error": "Unauthorized"})),
     };
 
-    let user = sqlx::query_as::<_, User>(
+    let user = data.db.fetch_one::<User>(
         "SELECT * FROM users WHERE id = ?",
-    )
-    .bind(&user_id)
-    .fetch_one(&data.db)
-    .await;
+        libsql::params![user_id.clone()],
+    ).await;
 
     match user {
         Ok(user) => HttpResponse::Ok().json(serde_json::json!({
@@ -1161,12 +1075,10 @@ pub async fn get_activation_key(
         None => return HttpResponse::Unauthorized().json(serde_json::json!({"error": "Unauthorized"})),
     };
 
-    let key = sqlx::query_as::<_, ActivationKey>(
+    let key = data.db.fetch_optional::<ActivationKey>(
         "SELECT * FROM activation_keys WHERE created_by = ? AND is_active = 1 ORDER BY created_at DESC LIMIT 1",
-    )
-    .bind(&user_id)
-    .fetch_optional(&data.db)
-    .await;
+        libsql::params![user_id.clone()],
+    ).await;
 
     match key {
         Ok(Some(k)) => HttpResponse::Ok().json(serde_json::json!({
@@ -1210,57 +1122,48 @@ pub async fn create_exam_session(
     }
 
     let id = Uuid::new_v4().to_string();
-    let now = Utc::now().naive_utc();
+    let now_str = naive_dt_str(Utc::now().naive_utc());
     let mode = body.mode.as_deref().unwrap_or("study");
     let mut question_count = body.question_count.unwrap_or(30);
     let duration = body.duration_minutes.unwrap_or(60);
-    let expires_at = now + chrono::Duration::minutes(duration as i64);
+    let expires_at_str = naive_dt_str(Utc::now().naive_utc() + chrono::Duration::minutes(duration as i64));
     let subjects_json = serde_json::to_string(&body.subjects.as_ref().unwrap_or(&vec![])).unwrap_or_else(|_| "[]".into());
     let filter_values_json = body.filter_values.as_ref().map(|v| v.to_string());
 
     // Cap questions for non-activated users
-    let is_active: (i32,) = sqlx::query_as("SELECT is_active FROM users WHERE id = ?")
-        .bind(&user_id)
-        .fetch_one(&data.db)
-        .await
-        .unwrap_or((0,));
+    let is_active: (i32,) = data.db.fetch_one::<(i32,)>(
+        "SELECT is_active FROM users WHERE id = ?",
+        libsql::params![user_id.clone()],
+    )
+    .await
+    .unwrap_or((0,));
     if is_active.0 == 0 {
-        let free_limit: (i64,) = sqlx::query_as(
-            "SELECT COUNT(*) FROM question_usage WHERE user_id = ? AND DATE(created_at) = DATE('now')",
+        // Lifetime free-question usage (same all-time count as track_usage)
+        let used: i64 = data.db.fetch_scalar::<i64>(
+            "SELECT COUNT(*) FROM question_usage WHERE user_id = ?",
+            libsql::params![user_id.clone()],
         )
-        .bind(&user_id)
-        .fetch_one(&data.db)
         .await
-        .unwrap_or((0,));
-        let remaining = (FREE_QUESTION_LIMIT - free_limit.0).max(0);
+        .unwrap_or(0);
+        let remaining = (FREE_QUESTION_LIMIT - used).max(0);
         if remaining < question_count as i64 {
             question_count = remaining as i32;
         }
     }
 
-    let result = sqlx::query(
+    let result = data.db.execute(
         "INSERT INTO exam_sessions (id, user_id, exam_type, mode, subjects, question_count, duration_minutes, status, started_at, expires_at, filter_values) VALUES (?, ?, ?, ?, ?, ?, ?, 'in_progress', ?, ?, ?)",
-    )
-    .bind(&id)
-    .bind(&user_id)
-    .bind(&body.exam_type)
-    .bind(mode)
-    .bind(&subjects_json)
-    .bind(question_count)
-    .bind(duration)
-    .bind(now)
-    .bind(expires_at)
-    .bind(&filter_values_json)
-    .execute(&data.db)
-    .await;
+        libsql::params![id.clone(), user_id.clone(), body.exam_type.clone(), mode.clone(), subjects_json.clone(), question_count.clone(), duration.clone(), now_str.clone(), expires_at_str.clone(), opt_str(filter_values_json.clone())],
+    ).await;
 
     match result {
         Ok(_) => {
-            let session = sqlx::query_as::<_, ExamSession>("SELECT * FROM exam_sessions WHERE id = ?")
-                .bind(&id)
-                .fetch_one(&data.db)
-                .await
-                .unwrap();
+            let session = data.db.fetch_one::<ExamSession>(
+                "SELECT * FROM exam_sessions WHERE id = ?",
+                libsql::params![id.clone()],
+            )
+            .await
+            .unwrap();
 
             // Register auto-submit job (fires at expires_at + 5min grace)
             if let Some(ref expires_at) = session.expires_at {
@@ -1295,24 +1198,21 @@ pub async fn get_exam_session(
 
     let session_id = path.into_inner();
 
-    let session = sqlx::query_as::<_, ExamSession>(
+    let session = data.db.fetch_optional::<ExamSession>(
         "SELECT * FROM exam_sessions WHERE id = ? AND user_id = ?",
-    )
-    .bind(&session_id)
-    .bind(&user_id)
-    .fetch_optional(&data.db)
-    .await;
+        libsql::params![session_id.clone(), user_id.clone()],
+    ).await;
 
     match session {
-        Ok(Some(session)) => {
+        Ok(Some(mut session)) => {
             // Check if session has expired
             if let Some(expires_at) = &session.expires_at {
                 if *expires_at < Utc::now().naive_utc() {
                     // Auto-mark as expired
-                    let _ = sqlx::query("UPDATE exam_sessions SET status = 'expired' WHERE id = ? AND status = 'in_progress'")
-                        .bind(&session_id)
-                        .execute(&data.db)
-                        .await;
+                    let _ = data.db.execute(
+                        "UPDATE exam_sessions SET status = 'expired' WHERE id = ? AND status = 'in_progress'",
+                        libsql::params![session_id.clone()],
+                    ).await;
                     return HttpResponse::BadRequest().json(serde_json::json!({
                         "error": "Session has expired",
                         "message": "Your exam session has timed out. Please start a new session."
@@ -1365,53 +1265,137 @@ pub async fn get_exam_session(
                 Vec::new()
             } else if subject_ids.is_empty() {
                 let query_str = format!(
-                    "SELECT q.id, q.question_text, q.option_a, q.option_b, q.option_c, q.option_d, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
+                    "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
                      FROM questions q
                      LEFT JOIN subjects s ON q.subject_id = s.id
                      LEFT JOIN topics t ON q.topic_id = t.id
                      WHERE q.exam_type = ? AND q.is_active = 1{} ORDER BY RANDOM() LIMIT ?",
                     extra_where
                 );
-                let mut query = sqlx::query_as::<_, ExamSessionQuestion>(&query_str)
-                    .bind(&session.exam_type);
+                let mut params: Vec<libsql::Value> = Vec::new();
+                params.push(libsql::Value::from(session.exam_type.clone()));
                 for b in &filter_binds {
-                    query = query.bind(b);
+                    params.push(libsql::Value::from(b.clone()));
                 }
-                query = query.bind(session.question_count);
-                query.fetch_all(&data.db).await.unwrap_or_default()
+                params.push(libsql::Value::from(session.question_count));
+
+                data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default()
             } else {
                 let mut all_questions = Vec::new();
-                let per_subject = session.question_count / subject_ids.len() as i32 + 1;
+                let n = subject_ids.len() as i32;
+                let base = session.question_count / n;
+                let mut remainder = session.question_count % n;
+
+                // Even split with remainder distributed across the first subjects,
+                // each capped at what the query returns (available questions).
+                let mut fetched: Vec<(String, Vec<ExamSessionQuestion>)> = Vec::new();
                 for sid in &subject_ids {
+                    let mut allocation = base;
+                    if remainder > 0 {
+                        allocation += 1;
+                        remainder -= 1;
+                    }
+                    if allocation <= 0 {
+                        fetched.push((sid.clone(), Vec::new()));
+                        continue;
+                    }
                     let query_str = format!(
-                        "SELECT q.id, q.question_text, q.option_a, q.option_b, q.option_c, q.option_d, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
+                        "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
                          FROM questions q
                          LEFT JOIN subjects s ON q.subject_id = s.id
                          LEFT JOIN topics t ON q.topic_id = t.id
                          WHERE q.subject_id = ? AND q.is_active = 1{} ORDER BY RANDOM() LIMIT ?",
                         extra_where
                     );
-                    let mut query = sqlx::query_as::<_, ExamSessionQuestion>(&query_str)
-                        .bind(sid);
+                    let mut params: Vec<libsql::Value> = Vec::new();
+                    params.push(libsql::Value::from(sid.clone()));
                     for b in &filter_binds {
-                        query = query.bind(b);
+                        params.push(libsql::Value::from(b.clone()));
                     }
-                    query = query.bind(per_subject);
-                    let qs = query.fetch_all(&data.db).await.unwrap_or_default();
+                    params.push(libsql::Value::from(allocation));
+
+                    let qs = data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
+                    fetched.push((sid.clone(), qs));
+                }
+
+                // Top up from subjects with spare capacity until the requested
+                // total is met (or every subject is exhausted).
+                let mut delivered: usize = fetched.iter().map(|(_, qs)| qs.len()).sum();
+                if delivered < session.question_count as usize {
+                    for (sid, qs) in fetched.iter_mut() {
+                        if delivered >= session.question_count as usize {
+                            break;
+                        }
+                        let count_query = format!(
+                            "SELECT COUNT(*) FROM questions q WHERE q.subject_id = ? AND q.is_active = 1{}",
+                            extra_where
+                        );
+                        let mut cparams: Vec<libsql::Value> = Vec::new();
+                        cparams.push(libsql::Value::from(sid.clone()));
+                        for b in &filter_binds {
+                            cparams.push(libsql::Value::from(b.clone()));
+                        }
+                        let available: i64 = data.db.fetch_scalar::<i64>(&count_query, cparams).await.unwrap_or(0);
+                        let capacity = (available as usize).saturating_sub(qs.len());
+                        if capacity == 0 {
+                            continue;
+                        }
+                        let top_up = capacity.min(session.question_count as usize - delivered);
+                        if top_up == 0 {
+                            continue;
+                        }
+                        // Exclude questions already fetched for this subject
+                        let exclude_ids: Vec<String> = qs.iter().map(|q| format!("'{}'", q.id.replace('\'', "''"))).collect();
+                        let exclude_clause = if exclude_ids.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" AND q.id NOT IN ({})", exclude_ids.join(","))
+                        };
+                        let query_str = format!(
+                            "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
+                             FROM questions q
+                             LEFT JOIN subjects s ON q.subject_id = s.id
+                             LEFT JOIN topics t ON q.topic_id = t.id
+                             WHERE q.subject_id = ? AND q.is_active = 1{}{} ORDER BY RANDOM() LIMIT ?",
+                            extra_where, exclude_clause
+                        );
+                        let mut params: Vec<libsql::Value> = Vec::new();
+                        params.push(libsql::Value::from(sid.clone()));
+                        for b in &filter_binds {
+                            params.push(libsql::Value::from(b.clone()));
+                        }
+                        params.push(libsql::Value::from(top_up as i32));
+                        let extra_qs = data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
+                        delivered += extra_qs.len();
+                        qs.extend(extra_qs);
+                    }
+                }
+
+                for (_, qs) in fetched {
                     all_questions.extend(qs);
                 }
                 all_questions
             };
 
+            // Keep the stored question_count in sync with what was actually
+            // delivered so results/history/share agree with the in-exam header.
+            let delivered_count = questions.len() as i32;
+            if delivered_count != session.question_count {
+                let _ = data.db.execute(
+                    "UPDATE exam_sessions SET question_count = ? WHERE id = ?",
+                    libsql::params![delivered_count, session_id.clone()],
+                ).await;
+                session.question_count = delivered_count;
+            }
+
             // If no stored order, save the current random order
             if stored_order.is_empty() && !questions.is_empty() {
                 let order_ids: Vec<&str> = questions.iter().map(|q| q.id.as_str()).collect();
                 let order_json = serde_json::to_string(&order_ids).unwrap_or_else(|_| "[]".into());
-                let _ = sqlx::query("UPDATE exam_sessions SET question_order = ? WHERE id = ?")
-                    .bind(&order_json)
-                    .bind(&session_id)
-                    .execute(&data.db)
-                    .await;
+                let _ = data.db.execute(
+                    "UPDATE exam_sessions SET question_order = ? WHERE id = ?",
+                    libsql::params![order_json.clone(), session_id.clone()],
+                ).await;
             }
 
             // Sort questions by stored order if available
@@ -1425,11 +1409,10 @@ pub async fn get_exam_session(
             }
 
             // Fetch existing answers
-            let existing_answers = sqlx::query_as::<_, ExamAnswer>(
+            let existing_answers = data.db.fetch_all::<ExamAnswer>(
                 "SELECT * FROM exam_answers WHERE session_id = ?",
+                libsql::params![session_id.clone()],
             )
-            .bind(&session_id)
-            .fetch_all(&data.db)
             .await
             .unwrap_or_default();
 
@@ -1445,10 +1428,7 @@ pub async fn get_exam_session(
                     SessionQuestion {
                         id: q.id,
                         question_text: q.question_text,
-                        option_a: q.option_a,
-                        option_b: q.option_b,
-                        option_c: q.option_c,
-                        option_d: q.option_d,
+                        options: q.options,
                         subject_name: q.subject_name,
                         topic_name: q.topic_name,
                         difficulty: q.difficulty,
@@ -1471,19 +1451,33 @@ pub async fn get_exam_session(
     }
 }
 
-#[derive(FromRow)]
 struct ExamSessionQuestion {
     id: String,
     question_text: String,
-    option_a: String,
-    option_b: String,
-    option_c: String,
-    option_d: String,
+    options: Vec<String>,
     explanation: Option<String>,
     correct_answer: String,
     subject_name: Option<String>,
     topic_name: Option<String>,
     difficulty: String,
+}
+
+impl FromRow for ExamSessionQuestion {
+    fn from_row(row: &libsql::Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            question_text: row.get(1).map_err(|e| e.to_string())?,
+            options: {
+                let raw: String = row.get(2).map_err(|e| e.to_string())?;
+                crate::models::parse_options(&raw)
+            },
+            explanation: row.get(3).map_err(|e| e.to_string())?,
+            correct_answer: row.get(4).map_err(|e| e.to_string())?,
+            subject_name: row.get(5).map_err(|e| e.to_string())?,
+            topic_name: row.get(6).map_err(|e| e.to_string())?,
+            difficulty: row.get(7).map_err(|e| e.to_string())?,
+        })
+    }
 }
 
 pub async fn submit_answer(
@@ -1499,23 +1493,20 @@ pub async fn submit_answer(
     let session_id = path.into_inner();
 
     // Verify session belongs to user and is in progress
-    let session = sqlx::query_as::<_, ExamSession>(
+    let session = data.db.fetch_optional::<ExamSession>(
         "SELECT * FROM exam_sessions WHERE id = ? AND user_id = ? AND status = 'in_progress'",
-    )
-    .bind(&session_id)
-    .bind(&user_id)
-    .fetch_optional(&data.db)
-    .await;
+        libsql::params![session_id.clone(), user_id.clone()],
+    ).await;
 
     match session {
         Ok(Some(s)) => {
             // Check if session has expired
             if let Some(expires_at) = &s.expires_at {
                 if *expires_at < Utc::now().naive_utc() {
-                    let _ = sqlx::query("UPDATE exam_sessions SET status = 'expired' WHERE id = ?")
-                        .bind(&session_id)
-                        .execute(&data.db)
-                        .await;
+                    let _ = data.db.execute(
+                        "UPDATE exam_sessions SET status = 'expired' WHERE id = ?",
+                        libsql::params![session_id.clone()],
+                    ).await;
                     return HttpResponse::BadRequest().json(serde_json::json!({
                         "error": "Session has expired"
                     }));
@@ -1527,36 +1518,26 @@ pub async fn submit_answer(
     }
 
     // Get correct answer
-    let question = sqlx::query_scalar::<_, String>(
+    let question = data.db.fetch_optional::<(String,)>(
         "SELECT correct_answer FROM questions WHERE id = ?",
-    )
-    .bind(&body.question_id)
-    .fetch_optional(&data.db)
-    .await;
+        libsql::params![body.question_id.clone()],
+    ).await;
 
     let correct_answer = match question {
-        Ok(Some(ca)) => ca,
+        Ok(Some(ca)) => ca.0,
         _ => return HttpResponse::NotFound().json(serde_json::json!({"error": "Question not found"})),
     };
 
     let is_correct = body.selected_answer.to_uppercase() == correct_answer;
     let answer_id = Uuid::new_v4().to_string();
-    let now = Utc::now().naive_utc();
+    let now = naive_dt_str(Utc::now().naive_utc());
 
-    let result = sqlx::query(
+    let result = data.db.execute(
         "INSERT INTO exam_answers (id, session_id, question_id, selected_answer, is_correct, time_spent_seconds, answered_at)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(session_id, question_id) DO UPDATE SET selected_answer = excluded.selected_answer, is_correct = excluded.is_correct, time_spent_seconds = excluded.time_spent_seconds, answered_at = excluded.answered_at",
-    )
-    .bind(&answer_id)
-    .bind(&session_id)
-    .bind(&body.question_id)
-    .bind(&body.selected_answer.to_uppercase())
-    .bind(is_correct)
-    .bind(body.time_spent_seconds.unwrap_or(0))
-    .bind(now)
-    .execute(&data.db)
-    .await;
+        libsql::params![answer_id.clone(), session_id.clone(), body.question_id.clone(), body.selected_answer.clone().to_uppercase(), is_correct.clone(), body.time_spent_seconds.clone().unwrap_or(0), now.clone()],
+    ).await;
 
     match result {
         Ok(_) => HttpResponse::Ok().json(serde_json::json!({
@@ -1568,6 +1549,68 @@ pub async fn submit_answer(
             HttpResponse::InternalServerError().json(serde_json::json!({"error": "Failed to save answer"}))
         }
     }
+}
+
+/// Loads the per-question review data (question, options, correct answer,
+/// user answer and correctness) for a session, in the order the questions
+/// were presented. Falls back to answered-only rows for sessions without a
+/// stored question order.
+async fn fetch_result_questions(
+    data: &web::Data<AppState>,
+    session_id: &str,
+    question_order: Option<&str>,
+) -> Vec<ResultQuestion> {
+    const COLS: &str = "q.id, q.question_text, q.options, q.correct_answer, q.explanation, q.difficulty, s.name, t.name, ea.selected_answer, ea.is_correct";
+
+    let order: Vec<String> = question_order
+        .and_then(|o| serde_json::from_str::<Vec<String>>(o).ok())
+        .unwrap_or_default();
+
+    let mut questions: Vec<ResultQuestion> = Vec::new();
+
+    if !order.is_empty() {
+        let placeholders = vec!["?"; order.len()].join(",");
+        let sql = format!(
+            "SELECT {} FROM questions q
+             LEFT JOIN subjects s ON q.subject_id = s.id
+             LEFT JOIN topics t ON q.topic_id = t.id
+             LEFT JOIN exam_answers ea ON ea.question_id = q.id AND ea.session_id = ?
+             WHERE q.id IN ({})",
+            COLS, placeholders
+        );
+
+        let mut params: Vec<libsql::Value> = vec![libsql::Value::from(session_id.to_string())];
+        for id in &order {
+            params.push(libsql::Value::from(id.clone()));
+        }
+
+        if let Ok(rows) = data.db.fetch_all::<ResultQuestion>(&sql, params).await {
+            questions = rows;
+        }
+        questions.sort_by_key(|q| order.iter().position(|id| id == &q.id).unwrap_or(usize::MAX));
+    }
+
+    if questions.is_empty() {
+        let sql = format!(
+            "SELECT {} FROM exam_answers ea
+             JOIN questions q ON ea.question_id = q.id
+             LEFT JOIN subjects s ON q.subject_id = s.id
+             LEFT JOIN topics t ON q.topic_id = t.id
+             WHERE ea.session_id = ?
+             ORDER BY ea.answered_at ASC",
+            COLS
+        );
+
+        if let Ok(rows) = data
+            .db
+            .fetch_all::<ResultQuestion>(&sql, libsql::params![session_id.to_string()])
+            .await
+        {
+            questions = rows;
+        }
+    }
+
+    questions
 }
 
 pub async fn submit_exam_session(
@@ -1583,13 +1626,10 @@ pub async fn submit_exam_session(
     let session_id = path.into_inner();
 
     // Verify session belongs to user
-    let session = sqlx::query_as::<_, ExamSession>(
+    let session = data.db.fetch_optional::<ExamSession>(
         "SELECT * FROM exam_sessions WHERE id = ? AND user_id = ?",
-    )
-    .bind(&session_id)
-    .bind(&user_id)
-    .fetch_optional(&data.db)
-    .await;
+        libsql::params![session_id.clone(), user_id.clone()],
+    ).await;
 
     let session = match session {
         Ok(Some(s)) => s,
@@ -1599,76 +1639,57 @@ pub async fn submit_exam_session(
 
     // Save all answers
     for answer in &body.answers {
-        let question = sqlx::query_scalar::<_, String>(
+        let question = data.db.fetch_optional::<(String,)>(
             "SELECT correct_answer FROM questions WHERE id = ?",
-        )
-        .bind(&answer.question_id)
-        .fetch_optional(&data.db)
-        .await;
+            libsql::params![answer.question_id.clone()],
+        ).await;
 
         if let Ok(Some(correct)) = question {
-            let is_correct = answer.selected_answer.to_uppercase() == correct;
+            let is_correct = answer.selected_answer.to_uppercase() == correct.0;
             let answer_id = Uuid::new_v4().to_string();
-            let now = Utc::now().naive_utc();
+            let now = naive_dt_str(Utc::now().naive_utc());
 
-            let _ = sqlx::query(
+            let _ = data.db.execute(
                 "INSERT INTO exam_answers (id, session_id, question_id, selected_answer, is_correct, time_spent_seconds, answered_at)
                  VALUES (?, ?, ?, ?, ?, ?, ?)
                  ON CONFLICT(session_id, question_id) DO UPDATE SET selected_answer = excluded.selected_answer, is_correct = excluded.is_correct, time_spent_seconds = excluded.time_spent_seconds, answered_at = excluded.answered_at",
-            )
-            .bind(&answer_id)
-            .bind(&session_id)
-            .bind(&answer.question_id)
-            .bind(&answer.selected_answer.to_uppercase())
-            .bind(is_correct)
-            .bind(answer.time_spent_seconds.unwrap_or(0))
-            .bind(now)
-            .execute(&data.db)
-            .await;
+                libsql::params![answer_id.clone(), session_id.clone(), answer.question_id.clone(), answer.selected_answer.to_uppercase().clone(), is_correct.clone(), answer.time_spent_seconds.unwrap_or(0).clone(), now.clone()],
+            ).await;
         }
     }
 
     // Calculate results
-    let stats = sqlx::query_as::<_, (i64, Option<i64>)>(
+    let stats = data.db.fetch_one::<(i64, Option<i64>)>(
         "SELECT COUNT(*) as total, SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) as correct FROM exam_answers WHERE session_id = ?",
+        libsql::params![session_id.clone()],
     )
-    .bind(&session_id)
-    .fetch_one(&data.db)
     .await
     .unwrap_or((0, Some(0)));
 
     let total_answered = stats.0 as i32;
     let total_correct = stats.1.unwrap_or(0) as i32;
     let score = if total_answered > 0 { ((total_correct as f64 / total_answered as f64) * 100.0).round() } else { 0.0 };
-    let now = Utc::now().naive_utc();
+    let now = naive_dt_str(Utc::now().naive_utc());
 
     // Update session
-    let _ = sqlx::query(
+    let _ = data.db.execute(
         "UPDATE exam_sessions SET status = 'completed', completed_at = ?, score = ?, total_correct = ?, total_answered = ?, time_spent_seconds = ? WHERE id = ?",
-    )
-    .bind(now)
-    .bind(score)
-    .bind(total_correct)
-    .bind(total_answered)
-    .bind(body.time_spent_seconds.unwrap_or(0))
-    .bind(&session_id)
-    .execute(&data.db)
-    .await;
+        libsql::params![now.clone(), score.clone(), total_correct.clone(), total_answered.clone(), body.time_spent_seconds.clone().unwrap_or(0), session_id.clone()],
+    ).await;
 
     // Cancel auto-submit job since user submitted manually
     data.jobs.cancel_auto_submit(&session_id).await;
 
     // Fetch updated session
-    let updated_session = sqlx::query_as::<_, ExamSession>(
+    let updated_session = data.db.fetch_one::<ExamSession>(
         "SELECT * FROM exam_sessions WHERE id = ?",
+        libsql::params![session_id.clone()],
     )
-    .bind(&session_id)
-    .fetch_one(&data.db)
     .await
     .unwrap();
 
     // Get results by subject
-    let by_subject = sqlx::query_as::<_, (String, i64, i64)>(
+    let by_subject = data.db.fetch_all::<(String, i64, i64)>(
         "SELECT COALESCE(s.name, 'Unknown') as subject_name,
                 COUNT(*) as total,
                 SUM(CASE WHEN ea.is_correct = 1 THEN 1 ELSE 0 END) as correct
@@ -1677,9 +1698,8 @@ pub async fn submit_exam_session(
          LEFT JOIN subjects s ON q.subject_id = s.id
          WHERE ea.session_id = ?
          GROUP BY s.name",
+        libsql::params![session_id.clone()],
     )
-    .bind(&session_id)
-    .fetch_all(&data.db)
     .await
     .unwrap_or_default()
     .into_iter()
@@ -1691,7 +1711,7 @@ pub async fn submit_exam_session(
     })
     .collect();
 
-    let by_difficulty = sqlx::query_as::<_, (String, i64, i64)>(
+    let by_difficulty = data.db.fetch_all::<(String, i64, i64)>(
         "SELECT COALESCE(q.difficulty, 'medium') as difficulty,
                 COUNT(*) as total,
                 SUM(CASE WHEN ea.is_correct = 1 THEN 1 ELSE 0 END) as correct
@@ -1699,9 +1719,8 @@ pub async fn submit_exam_session(
          JOIN questions q ON ea.question_id = q.id
          WHERE ea.session_id = ?
          GROUP BY q.difficulty",
+        libsql::params![session_id.clone()],
     )
-    .bind(&session_id)
-    .fetch_all(&data.db)
     .await
     .unwrap_or_default()
     .into_iter()
@@ -1713,6 +1732,8 @@ pub async fn submit_exam_session(
     })
     .collect();
 
+    let review_questions = fetch_result_questions(&data, &session_id, session.question_order.as_deref()).await;
+
     HttpResponse::Ok().json(SessionResult {
         session: updated_session,
         total_correct,
@@ -1720,6 +1741,7 @@ pub async fn submit_exam_session(
         score,
         by_subject,
         by_difficulty,
+        questions: review_questions,
     })
 }
 
@@ -1739,12 +1761,10 @@ pub async fn list_exam_sessions(
         }));
     }
 
-    let sessions = sqlx::query_as::<_, ExamSession>(
+    let sessions = data.db.fetch_all::<ExamSession>(
         "SELECT * FROM exam_sessions WHERE user_id = ? ORDER BY started_at DESC LIMIT 50",
-    )
-    .bind(&user_id)
-    .fetch_all(&data.db)
-    .await;
+        libsql::params![user_id.clone()],
+    ).await;
 
     match sessions {
         Ok(sessions) => HttpResponse::Ok().json(serde_json::json!({
@@ -1769,17 +1789,14 @@ pub async fn get_session_results(
     };
     let session_id = path.into_inner();
 
-    let session = sqlx::query_as::<_, ExamSession>(
+    let session = data.db.fetch_optional::<ExamSession>(
         "SELECT * FROM exam_sessions WHERE id = ? AND user_id = ?",
-    )
-    .bind(&session_id)
-    .bind(&user_id)
-    .fetch_optional(&data.db)
-    .await;
+        libsql::params![session_id.clone(), user_id.clone()],
+    ).await;
 
     match session {
         Ok(Some(session)) => {
-            let by_subject = sqlx::query_as::<_, (String, i64, i64)>(
+            let by_subject = data.db.fetch_all::<(String, i64, i64)>(
                 "SELECT COALESCE(s.name, 'Unknown') as subject_name,
                         COUNT(*) as total,
                         SUM(CASE WHEN ea.is_correct = 1 THEN 1 ELSE 0 END) as correct
@@ -1788,9 +1805,8 @@ pub async fn get_session_results(
                  LEFT JOIN subjects s ON q.subject_id = s.id
                  WHERE ea.session_id = ?
                  GROUP BY s.name",
+                libsql::params![session_id.clone()],
             )
-            .bind(&session_id)
-            .fetch_all(&data.db)
             .await
             .unwrap_or_default()
             .into_iter()
@@ -1802,7 +1818,7 @@ pub async fn get_session_results(
             })
             .collect();
 
-            let by_difficulty = sqlx::query_as::<_, (String, i64, i64)>(
+            let by_difficulty = data.db.fetch_all::<(String, i64, i64)>(
                 "SELECT COALESCE(q.difficulty, 'medium') as difficulty,
                         COUNT(*) as total,
                         SUM(CASE WHEN ea.is_correct = 1 THEN 1 ELSE 0 END) as correct
@@ -1810,9 +1826,8 @@ pub async fn get_session_results(
                  JOIN questions q ON ea.question_id = q.id
                  WHERE ea.session_id = ?
                  GROUP BY q.difficulty",
+                libsql::params![session_id.clone()],
             )
-            .bind(&session_id)
-            .fetch_all(&data.db)
             .await
             .unwrap_or_default()
             .into_iter()
@@ -1828,6 +1843,9 @@ pub async fn get_session_results(
             let total_answered = session.total_answered.unwrap_or(0);
             let score = session.score.unwrap_or(0.0);
 
+            let review_questions =
+                fetch_result_questions(&data, &session_id, session.question_order.as_deref()).await;
+
             HttpResponse::Ok().json(SessionResult {
                 session,
                 total_correct,
@@ -1835,6 +1853,7 @@ pub async fn get_session_results(
                 score,
                 by_subject,
                 by_difficulty,
+                questions: review_questions,
             })
         }
         Ok(None) => HttpResponse::NotFound().json(serde_json::json!({"error": "Session not found"})),
@@ -1856,14 +1875,11 @@ pub async fn abandon_session(
     };
     let session_id = path.into_inner();
 
-    let result = sqlx::query(
+    let now = naive_dt_str(Utc::now().naive_utc());
+    let result = data.db.execute(
         "UPDATE exam_sessions SET status = 'abandoned', completed_at = ? WHERE id = ? AND user_id = ? AND status = 'in_progress'",
-    )
-    .bind(Utc::now().naive_utc())
-    .bind(&session_id)
-    .bind(&user_id)
-    .execute(&data.db)
-    .await;
+        libsql::params![now.clone(), session_id.clone(), user_id.clone()],
+    ).await;
 
     match result {
         Ok(_) => {
@@ -1897,17 +1913,15 @@ pub async fn list_bookmarks(
         }));
     }
 
-    let bookmarks = sqlx::query_as::<_, BookmarkedQuestion>(
+    let bookmarks = data.db.fetch_all::<BookmarkedQuestion>(
         "SELECT b.id, b.question_id, q.question_text, q.exam_type, s.name as subject_name, q.difficulty, b.created_at
          FROM bookmarks b
          JOIN questions q ON b.question_id = q.id
          LEFT JOIN subjects s ON q.subject_id = s.id
          WHERE b.user_id = ?
          ORDER BY b.created_at DESC",
-    )
-    .bind(&user_id)
-    .fetch_all(&data.db)
-    .await;
+        libsql::params![user_id.clone()],
+    ).await;
 
     match bookmarks {
         Ok(bookmarks) => HttpResponse::Ok().json(serde_json::json!({
@@ -1938,18 +1952,22 @@ pub async fn create_bookmark(
         }));
     }
 
-    let id = Uuid::new_v4().to_string();
-    let now = Utc::now().naive_utc();
+    let question_exists = data.db.fetch_scalar::<i64>(
+        "SELECT COUNT(*) FROM questions WHERE id = ?",
+        libsql::params![body.question_id.clone()],
+    ).await.unwrap_or(0);
 
-    let result = sqlx::query(
+    if question_exists == 0 {
+        return HttpResponse::NotFound().json(serde_json::json!({"error": "Question not found"}));
+    }
+
+    let id = Uuid::new_v4().to_string();
+    let now = naive_dt_str(Utc::now().naive_utc());
+
+    let result = data.db.execute(
         "INSERT OR IGNORE INTO bookmarks (id, user_id, question_id, created_at) VALUES (?, ?, ?, ?)",
-    )
-    .bind(&id)
-    .bind(&user_id)
-    .bind(&body.question_id)
-    .bind(now)
-    .execute(&data.db)
-    .await;
+        libsql::params![id.clone(), user_id.clone(), body.question_id.clone(), now.clone()],
+    ).await;
 
     match result {
         Ok(_) => HttpResponse::Created().json(serde_json::json!({"id": id, "message": "Bookmarked"})),
@@ -1971,13 +1989,10 @@ pub async fn delete_bookmark(
     };
     let question_id = path.into_inner();
 
-    let result = sqlx::query(
+    let result = data.db.execute(
         "DELETE FROM bookmarks WHERE user_id = ? AND question_id = ?",
-    )
-    .bind(&user_id)
-    .bind(&question_id)
-    .execute(&data.db)
-    .await;
+        libsql::params![user_id.clone(), question_id.clone()],
+    ).await;
 
     match result {
         Ok(_) => HttpResponse::Ok().json(serde_json::json!({"message": "Bookmark removed"})),
@@ -2008,72 +2023,68 @@ pub async fn get_user_stats(
         }));
     }
 
-    let total_answered = sqlx::query_scalar::<_, i64>(
+    let total_answered = data.db.fetch_scalar::<i64>(
         "SELECT COALESCE(SUM(total_answered), 0) FROM exam_sessions WHERE user_id = ? AND status IN ('completed', 'expired')",
+        libsql::params![user_id.clone()],
     )
-    .bind(&user_id)
-    .fetch_one(&data.db)
     .await
     .unwrap_or(0);
 
-    let total_correct = sqlx::query_scalar::<_, i64>(
+    let total_correct = data.db.fetch_scalar::<i64>(
         "SELECT COALESCE(SUM(total_correct), 0) FROM exam_sessions WHERE user_id = ? AND status IN ('completed', 'expired')",
+        libsql::params![user_id.clone()],
     )
-    .bind(&user_id)
-    .fetch_one(&data.db)
     .await
     .unwrap_or(0);
 
-    let avg_score = sqlx::query_scalar::<_, Option<f64>>(
+    let avg_score = data.db.fetch_optional::<(Option<f64>,)>(
         "SELECT AVG(score) FROM exam_sessions WHERE user_id = ? AND status IN ('completed', 'expired')",
+        libsql::params![user_id.clone()],
     )
-    .bind(&user_id)
-    .fetch_one(&data.db)
     .await
     .ok()
     .flatten()
+    .and_then(|(v,)| v)
     .unwrap_or(0.0);
 
-    let total_sessions = sqlx::query_scalar::<_, i64>(
+    let total_sessions = data.db.fetch_scalar::<i64>(
         "SELECT COUNT(*) FROM exam_sessions WHERE user_id = ? AND status IN ('completed', 'expired')",
+        libsql::params![user_id.clone()],
     )
-    .bind(&user_id)
-    .fetch_one(&data.db)
     .await
     .unwrap_or(0);
 
-    let study_time = sqlx::query_scalar::<_, Option<i64>>(
+    let study_time = data.db.fetch_optional::<(Option<i64>,)>(
         "SELECT SUM(time_spent_seconds) FROM exam_sessions WHERE user_id = ? AND status IN ('completed', 'expired')",
+        libsql::params![user_id.clone()],
     )
-    .bind(&user_id)
-    .fetch_one(&data.db)
     .await
     .ok()
     .flatten()
+    .and_then(|(v,)| v)
     .unwrap_or(0);
 
-    let bookmark_count = sqlx::query_scalar::<_, i64>(
+    let bookmark_count = data.db.fetch_scalar::<i64>(
         "SELECT COUNT(*) FROM bookmarks WHERE user_id = ?",
+        libsql::params![user_id.clone()],
     )
-    .bind(&user_id)
-    .fetch_one(&data.db)
     .await
     .unwrap_or(0);
 
     // Calculate streak (consecutive days with at least one answer submitted)
-    // Uses exam_answers instead of exam_sessions so that in-progress / abandoned
-    // sessions that still have saved answers also count toward the streak.
-    let study_days = sqlx::query_scalar::<_, String>(
+    let study_days = data.db.fetch_all::<(String,)>(
         "SELECT DISTINCT date(ea.answered_at) as day
          FROM exam_answers ea
          JOIN exam_sessions es ON ea.session_id = es.id
          WHERE es.user_id = ?
          ORDER BY day DESC",
+        libsql::params![user_id.clone()],
     )
-    .bind(&user_id)
-    .fetch_all(&data.db)
     .await
-    .unwrap_or_default();
+    .unwrap_or_default()
+    .into_iter()
+    .map(|(day,)| day)
+    .collect::<Vec<String>>();
 
     let mut streak = 0i64;
     let today = Utc::now().format("%Y-%m-%d").to_string();

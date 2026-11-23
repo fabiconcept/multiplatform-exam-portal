@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
-use sqlx::SqlitePool;
 use chrono::{Utc, NaiveDateTime};
 use serde_json;
+
+use crate::database::Database;
 
 pub struct JobManager {
     jobs: Arc<Mutex<HashMap<String, JoinHandle<()>>>>,
@@ -25,23 +26,21 @@ impl JobManager {
         }
     }
 
-    /// Register a delayed auto-submit job for a session.
-    /// The job fires at `expires_at + 5 minutes` to give a grace period.
     pub async fn register_auto_submit(
         &self,
         session_id: String,
         expires_at: NaiveDateTime,
-        db: SqlitePool,
+        db: Database,
     ) {
         let now = Utc::now().naive_utc();
-        let grace_period_secs = 300u64; // 5 minutes
+        let grace_period_secs = 300u64;
         let expires_at_with_grace = expires_at + chrono::Duration::seconds(grace_period_secs as i64);
 
         let delay = if expires_at_with_grace > now {
             let dur = expires_at_with_grace.signed_duration_since(now);
             dur.num_seconds().max(1) as u64
         } else {
-            1 // fire immediately if already past
+            1
         };
 
         let sid = session_id.clone();
@@ -53,13 +52,11 @@ impl JobManager {
         });
 
         let mut jobs = self.jobs.lock().await;
-        // Cancel any existing job for this session (shouldn't happen, but safe)
         if let Some(old) = jobs.insert(session_id.clone(), handle) {
             old.abort();
         }
     }
 
-    /// Cancel a pending auto-submit job (called when user submits manually).
     pub async fn cancel_auto_submit(&self, session_id: &str) {
         let mut jobs = self.jobs.lock().await;
         if let Some(handle) = jobs.remove(session_id) {
@@ -69,15 +66,11 @@ impl JobManager {
     }
 }
 
-/// Background function that auto-submits a session by saving all pending answers
-/// and marking the session as completed.
-async fn auto_submit_session(session_id: &str, db: &SqlitePool) {
-    // Check session still exists and is in_progress
-    let session: Option<(String, String)> = sqlx::query_as(
+async fn auto_submit_session(session_id: &str, db: &Database) {
+    let session: Option<(String, String)> = db.fetch_optional(
         "SELECT id, status FROM exam_sessions WHERE id = ? AND status = 'in_progress'",
+        libsql::params![session_id],
     )
-    .bind(session_id)
-    .fetch_optional(db)
     .await
     .ok()
     .flatten();
@@ -87,12 +80,10 @@ async fn auto_submit_session(session_id: &str, db: &SqlitePool) {
         return;
     }
 
-    // Get questions from this session's question_order that weren't answered
-    let session_data: Option<(Option<String>,)> = sqlx::query_as(
+    let session_data: Option<(Option<String>,)> = db.fetch_optional(
         "SELECT question_order FROM exam_sessions WHERE id = ?",
+        libsql::params![session_id],
     )
-    .bind(session_id)
-    .fetch_optional(db)
     .await
     .ok()
     .flatten();
@@ -112,61 +103,54 @@ async fn auto_submit_session(session_id: &str, db: &SqlitePool) {
                    )",
                 placeholders.join(",")
             );
-            let mut query = sqlx::query_as::<_, (String, String)>(&query_str);
-            for qid in &question_ids {
-                query = query.bind(qid);
-            }
-            query = query.bind(session_id);
-            query.fetch_all(db).await.unwrap_or_default()
+            let all_questions: Vec<(String, String)> = db.fetch_all(&query_str, libsql::params![])
+                .await
+                .unwrap_or_default();
+            all_questions
         }
     } else {
         vec![]
     };
 
-    // Insert answers for unanswered questions (blank/empty answers)
     let now = Utc::now().naive_utc();
     for (question_id, _correct_answer) in &unanswered {
         let answer_id = uuid::Uuid::new_v4().to_string();
-        let _ = sqlx::query(
+        let _ = db.execute(
             "INSERT INTO exam_answers (id, session_id, question_id, selected_answer, is_correct, time_spent_seconds, answered_at)
              VALUES (?, ?, ?, '', 0, 0, ?)
              ON CONFLICT(session_id, question_id) DO NOTHING",
+            libsql::params![answer_id, session_id, question_id.clone(), now.format("%Y-%m-%d %H:%M:%S").to_string()],
         )
-        .bind(&answer_id)
-        .bind(session_id)
-        .bind(question_id)
-        .bind(now)
-        .execute(db)
         .await;
     }
 
-    // Calculate results
-    let stats: (i64, Option<i64>) = sqlx::query_as(
+    let stats: Option<(i64, Option<i64>)> = db.fetch_optional(
         "SELECT COUNT(*) as total, SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) as correct FROM exam_answers WHERE session_id = ?",
+        libsql::params![session_id],
     )
-    .bind(session_id)
-    .fetch_one(db)
     .await
-    .unwrap_or((0, Some(0)));
+    .ok()
+    .flatten();
 
-    let total_answered = stats.0 as i32;
-    let total_correct = stats.1.unwrap_or(0) as i32;
-    let score = if total_answered > 0 {
-        ((total_correct as f64 / total_answered as f64) * 100.0).round()
-    } else {
-        0.0
+    let (total_answered, total_correct, score) = match stats {
+        Some((total, correct)) => {
+            let c = correct.unwrap_or(0);
+            let s = if total > 0 { ((c as f64 / total as f64) * 100.0).round() } else { 0.0 };
+            (total as i32, c as i32, s)
+        }
+        None => (0, 0, 0.0),
     };
 
-    // Mark session as expired (auto-submitted due to timeout)
-    let _ = sqlx::query(
+    let _ = db.execute(
         "UPDATE exam_sessions SET status = 'expired', completed_at = ?, score = ?, total_correct = ?, total_answered = ?, time_spent_seconds = 0 WHERE id = ? AND status = 'in_progress'",
+        libsql::params![
+            now.format("%Y-%m-%d %H:%M:%S").to_string(),
+            score,
+            total_correct as i64,
+            total_answered as i64,
+            session_id
+        ],
     )
-    .bind(now)
-    .bind(score)
-    .bind(total_correct)
-    .bind(total_answered)
-    .bind(session_id)
-    .execute(db)
     .await;
 
     log::info!(

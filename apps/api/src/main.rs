@@ -1,6 +1,5 @@
 use actix_web::{web, App, HttpServer, middleware::Logger};
 use actix_cors::Cors;
-use sqlx::SqlitePool;
 use std::env;
 
 mod config;
@@ -8,9 +7,12 @@ mod handlers;
 mod models;
 mod middleware;
 mod jobs;
+mod database;
+
+use database::Database;
 
 pub struct AppState {
-    pub db: SqlitePool,
+    pub db: Database,
     pub config: config::Config,
     pub jobs: jobs::JobManager,
 }
@@ -20,19 +22,12 @@ async fn main() -> std::io::Result<()> {
     dotenvy::dotenv().ok();
     env_logger::init_from_env(env_logger::Env::default().default_filter_or("info"));
 
-    let database_url = env::var("DATABASE_URL").unwrap_or_else(|_| "sqlite:exam_scholars.db?mode=rwc".to_string());
-    let pool = SqlitePool::connect(&database_url)
-        .await
-        .expect("Failed to connect to SQLite");
-
-    sqlx::migrate!("./migrations")
-        .run(&pool)
-        .await
-        .expect("Failed to run migrations");
+    let db = Database::new().await;
+    db.run_migrations("./migrations").await;
 
     let config = config::Config::from_env();
     let job_manager = jobs::JobManager::new();
-    let data = web::Data::new(AppState { db: pool, config, jobs: job_manager });
+    let data = web::Data::new(AppState { db, config, jobs: job_manager });
 
     let general_limiter = middleware::rate_limit::RateLimiter::new(
         middleware::rate_limit::RateLimitConfig::general(),
@@ -44,14 +39,11 @@ async fn main() -> std::io::Result<()> {
         middleware::rate_limit::RateLimitConfig::strict(),
     );
 
-    log::info!("Starting server at http://127.0.0.1:8080");
+    let port: u16 = env::var("PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8080);
+    log::info!("Starting server at http://0.0.0.0:{}", port);
 
     HttpServer::new(move || {
-        let cors = Cors::default()
-            .allowed_origin("http://localhost:3001")
-            .allowed_origin("http://127.0.0.1:3001")
-            .allowed_origin("http://localhost:3002")
-            .allowed_origin("http://127.0.0.1:3002")
+        let mut cors = Cors::default()
             .allowed_methods(vec!["GET", "POST", "PUT", "DELETE", "OPTIONS"])
             .allowed_headers(vec![
                 actix_web::http::header::AUTHORIZATION,
@@ -59,6 +51,10 @@ async fn main() -> std::io::Result<()> {
                 actix_web::http::header::ACCEPT,
             ])
             .max_age(3600);
+
+        for origin in &data.config.cors_origins {
+            cors = cors.allowed_origin(origin);
+        }
 
         App::new()
             .app_data(data.clone())
@@ -113,6 +109,7 @@ async fn main() -> std::io::Result<()> {
                         web::scope("/admin")
                             .wrap(middleware::admin_auth::AdminAuth::new(
                                 data.config.jwt_secret.clone(),
+                                data.db.clone(),
                             ))
                             .route("/login", web::post().to(handlers::admin::admin_login))
                             .route("/logout", web::post().to(handlers::admin::admin_logout))
@@ -158,7 +155,7 @@ async fn main() -> std::io::Result<()> {
                     )
             )
     })
-    .bind("127.0.0.1:8080")?
+    .bind(("0.0.0.0", port))?
     .run()
     .await
 }

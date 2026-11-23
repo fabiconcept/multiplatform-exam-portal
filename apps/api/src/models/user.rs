@@ -1,9 +1,9 @@
 use chrono::NaiveDateTime;
 use serde::{Deserialize, Serialize, Serializer};
-use sqlx::FromRow;
+use libsql::Row;
 
-/// Serialize NaiveDateTime as Unix timestamp (seconds since epoch).
-/// JavaScript can parse this unambiguously with `new Date(ts * 1000)`.
+use crate::database::{FromRow, get_datetime, get_optional_datetime};
+
 fn serialize_naive_datetime<S: Serializer>(dt: &NaiveDateTime, serializer: S) -> Result<S::Ok, S::Error> {
     use chrono::TimeZone;
     let utc = chrono::Utc.from_utc_datetime(dt);
@@ -21,7 +21,7 @@ fn serialize_optional_naive_datetime<S: Serializer>(dt: &Option<NaiveDateTime>, 
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, FromRow)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct User {
     pub id: String,
     pub name: String,
@@ -38,6 +38,33 @@ pub struct User {
     pub role: String,
     pub created_at: NaiveDateTime,
     pub updated_at: NaiveDateTime,
+}
+
+impl FromRow for User {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            name: row.get(1).map_err(|e| e.to_string())?,
+            email: row.get(2).map_err(|e| e.to_string())?,
+            password_hash: row.get(3).map_err(|e| e.to_string())?,
+            phone: row.get(4).map_err(|e| e.to_string())?,
+            school: row.get(5).map_err(|e| e.to_string())?,
+            target_exam: row.get(6).map_err(|e| e.to_string())?,
+            target_score: row.get(7).map_err(|e| e.to_string())?,
+            is_active: {
+                let val: i64 = row.get(8).map_err(|e| e.to_string())?;
+                val != 0
+            },
+            is_banned: {
+                let val: i64 = row.get(9).map_err(|e| e.to_string())?;
+                val != 0
+            },
+            ban_reason: row.get(10).map_err(|e| e.to_string())?,
+            role: row.get(11).map_err(|e| e.to_string())?,
+            created_at: get_datetime(row, 12)?,
+            updated_at: get_datetime(row, 13)?,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -99,12 +126,11 @@ impl From<User> for UserResponse {
 }
 
 impl UserResponse {
-    pub async fn from_user_with_verification(user: User, db: &sqlx::SqlitePool) -> Self {
-        let verified = sqlx::query_scalar::<_, bool>(
-            "SELECT EXISTS(SELECT 1 FROM email_verifications WHERE user_id = ? AND verified = 1)"
+    pub async fn from_user_with_verification(user: User, db: &crate::database::Database) -> Self {
+        let verified = db.fetch_scalar::<bool>(
+            "SELECT EXISTS(SELECT 1 FROM email_verifications WHERE user_id = ? AND verified = 1)",
+            libsql::params![user.id.clone()],
         )
-        .bind(&user.id)
-        .fetch_one(db)
         .await
         .unwrap_or(false);
 
@@ -131,7 +157,7 @@ pub struct ResetPasswordRequest {
     pub password: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, FromRow)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct PasswordReset {
     pub id: String,
     pub user_id: String,
@@ -141,7 +167,23 @@ pub struct PasswordReset {
     pub created_at: NaiveDateTime,
 }
 
-#[derive(Debug, Serialize, Deserialize, FromRow)]
+impl FromRow for PasswordReset {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            user_id: row.get(1).map_err(|e| e.to_string())?,
+            token: row.get(2).map_err(|e| e.to_string())?,
+            expires_at: get_datetime(row, 3)?,
+            used: {
+                let val: i64 = row.get(4).map_err(|e| e.to_string())?;
+                val != 0
+            },
+            created_at: get_datetime(row, 5)?,
+        })
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct EmailVerification {
     pub id: String,
     pub user_id: String,
@@ -150,6 +192,23 @@ pub struct EmailVerification {
     pub expires_at: NaiveDateTime,
     pub verified: bool,
     pub created_at: NaiveDateTime,
+}
+
+impl FromRow for EmailVerification {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            user_id: row.get(1).map_err(|e| e.to_string())?,
+            email: row.get(2).map_err(|e| e.to_string())?,
+            token: row.get(3).map_err(|e| e.to_string())?,
+            expires_at: get_datetime(row, 4)?,
+            verified: {
+                let val: i64 = row.get(5).map_err(|e| e.to_string())?;
+                val != 0
+            },
+            created_at: get_datetime(row, 6)?,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -194,7 +253,7 @@ pub struct UpdateSettingsRequest {
     pub timer_warning: Option<bool>,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize)]
 pub struct UserSettings {
     pub user_id: String,
     pub notifications: bool,
@@ -206,13 +265,40 @@ pub struct UserSettings {
     pub timer_warning: bool,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+impl FromRow for UserSettings {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            user_id: row.get(0).map_err(|e| e.to_string())?,
+            notifications: { let v: i64 = row.get(1).map_err(|e| e.to_string())?; v != 0 },
+            email_updates: { let v: i64 = row.get(2).map_err(|e| e.to_string())?; v != 0 },
+            sound_effects: { let v: i64 = row.get(3).map_err(|e| e.to_string())?; v != 0 },
+            dark_mode: { let v: i64 = row.get(4).map_err(|e| e.to_string())?; v != 0 },
+            auto_save: { let v: i64 = row.get(5).map_err(|e| e.to_string())?; v != 0 },
+            show_explanations: { let v: i64 = row.get(6).map_err(|e| e.to_string())?; v != 0 },
+            timer_warning: { let v: i64 = row.get(7).map_err(|e| e.to_string())?; v != 0 },
+        })
+    }
+}
+
+#[derive(Debug, Serialize)]
 pub struct QuestionUsage {
     pub id: String,
     pub user_id: String,
     pub question_key: String,
     pub exam_type: String,
     pub accessed_at: NaiveDateTime,
+}
+
+impl FromRow for QuestionUsage {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            user_id: row.get(1).map_err(|e| e.to_string())?,
+            question_key: row.get(2).map_err(|e| e.to_string())?,
+            exam_type: row.get(3).map_err(|e| e.to_string())?,
+            accessed_at: get_datetime(row, 4)?,
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -223,11 +309,7 @@ pub struct UsageStatusResponse {
     pub is_activated: bool,
 }
 
-// ---------------------------------------------------------------------------
-// Exam Sessions
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize)]
 pub struct ExamSession {
     pub id: String,
     pub user_id: String,
@@ -251,6 +333,30 @@ pub struct ExamSession {
     pub filter_values: Option<String>,
 }
 
+impl FromRow for ExamSession {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            user_id: row.get(1).map_err(|e| e.to_string())?,
+            exam_type: row.get(2).map_err(|e| e.to_string())?,
+            mode: row.get(3).map_err(|e| e.to_string())?,
+            subjects: row.get(4).map_err(|e| e.to_string())?,
+            question_count: { let v: i64 = row.get(5).map_err(|e| e.to_string())?; v as i32 },
+            duration_minutes: { let v: i64 = row.get(6).map_err(|e| e.to_string())?; v as i32 },
+            status: row.get(7).map_err(|e| e.to_string())?,
+            started_at: get_datetime(row, 8)?,
+            completed_at: get_optional_datetime(row, 9)?,
+            expires_at: get_optional_datetime(row, 10)?,
+            score: row.get(11).map_err(|e| e.to_string())?,
+            total_correct: row.get::<Option<i64>>(12).map_err(|e| e.to_string())?.map(|v| v as i32),
+            total_answered: row.get::<Option<i64>>(13).map_err(|e| e.to_string())?.map(|v| v as i32),
+            time_spent_seconds: row.get::<Option<i64>>(14).map_err(|e| e.to_string())?.map(|v| v as i32),
+            question_order: row.get(15).map_err(|e| e.to_string())?,
+            filter_values: row.get(16).map_err(|e| e.to_string())?,
+        })
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateSessionRequest {
     pub exam_type: String,
@@ -271,10 +377,7 @@ pub struct SessionResponse {
 pub struct SessionQuestion {
     pub id: String,
     pub question_text: String,
-    pub option_a: String,
-    pub option_b: String,
-    pub option_c: String,
-    pub option_d: String,
+    pub options: Vec<String>,
     pub subject_name: Option<String>,
     pub topic_name: Option<String>,
     pub difficulty: String,
@@ -303,6 +406,41 @@ pub struct SessionResult {
     pub score: f64,
     pub by_subject: Vec<SubjectResult>,
     pub by_difficulty: Vec<DifficultyResult>,
+    pub questions: Vec<ResultQuestion>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct ResultQuestion {
+    pub id: String,
+    pub question_text: String,
+    pub options: Vec<String>,
+    pub subject_name: Option<String>,
+    pub topic_name: Option<String>,
+    pub difficulty: String,
+    pub correct_answer: String,
+    pub explanation: Option<String>,
+    pub user_answer: Option<String>,
+    pub is_correct: Option<bool>,
+}
+
+impl FromRow for ResultQuestion {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            question_text: row.get(1).map_err(|e| e.to_string())?,
+            options: {
+                let raw: String = row.get(2).map_err(|e| e.to_string())?;
+                super::parse_options(&raw)
+            },
+            correct_answer: row.get(3).map_err(|e| e.to_string())?,
+            explanation: row.get(4).map_err(|e| e.to_string())?,
+            difficulty: row.get(5).map_err(|e| e.to_string())?,
+            subject_name: row.get(6).map_err(|e| e.to_string())?,
+            topic_name: row.get(7).map_err(|e| e.to_string())?,
+            user_answer: row.get(8).map_err(|e| e.to_string())?,
+            is_correct: row.get::<Option<i64>>(9).map_err(|e| e.to_string())?.map(|v| v != 0),
+        })
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -321,7 +459,7 @@ pub struct DifficultyResult {
     pub percentage: f64,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize)]
 pub struct ExamAnswer {
     pub id: String,
     pub session_id: String,
@@ -332,11 +470,21 @@ pub struct ExamAnswer {
     pub answered_at: NaiveDateTime,
 }
 
-// ---------------------------------------------------------------------------
-// Bookmarks
-// ---------------------------------------------------------------------------
+impl FromRow for ExamAnswer {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            session_id: row.get(1).map_err(|e| e.to_string())?,
+            question_id: row.get(2).map_err(|e| e.to_string())?,
+            selected_answer: row.get(3).map_err(|e| e.to_string())?,
+            is_correct: row.get::<Option<i64>>(4).map_err(|e| e.to_string())?.map(|v| v != 0),
+            time_spent_seconds: row.get::<Option<i64>>(5).map_err(|e| e.to_string())?.map(|v| v as i32),
+            answered_at: get_datetime(row, 6)?,
+        })
+    }
+}
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize)]
 pub struct Bookmark {
     pub id: String,
     pub user_id: String,
@@ -344,12 +492,23 @@ pub struct Bookmark {
     pub created_at: NaiveDateTime,
 }
 
+impl FromRow for Bookmark {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            user_id: row.get(1).map_err(|e| e.to_string())?,
+            question_id: row.get(2).map_err(|e| e.to_string())?,
+            created_at: get_datetime(row, 3)?,
+        })
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct CreateBookmarkRequest {
     pub question_id: String,
 }
 
-#[derive(Debug, Serialize, FromRow)]
+#[derive(Debug, Serialize)]
 pub struct BookmarkedQuestion {
     pub id: String,
     pub question_id: String,
@@ -360,9 +519,19 @@ pub struct BookmarkedQuestion {
     pub created_at: NaiveDateTime,
 }
 
-// ---------------------------------------------------------------------------
-// User Stats
-// ---------------------------------------------------------------------------
+impl FromRow for BookmarkedQuestion {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            question_id: row.get(1).map_err(|e| e.to_string())?,
+            question_text: row.get(2).map_err(|e| e.to_string())?,
+            exam_type: row.get(3).map_err(|e| e.to_string())?,
+            subject_name: row.get(4).map_err(|e| e.to_string())?,
+            difficulty: row.get(5).map_err(|e| e.to_string())?,
+            created_at: get_datetime(row, 6)?,
+        })
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct UserStats {
@@ -374,10 +543,6 @@ pub struct UserStats {
     pub total_sessions: i64,
     pub bookmark_count: i64,
 }
-
-// ---------------------------------------------------------------------------
-// Activation
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Deserialize)]
 pub struct ActivateRequest {
@@ -391,11 +556,7 @@ pub struct ActivationResponse {
     pub activated_at: String,
 }
 
-// ---------------------------------------------------------------------------
-// Payments
-// ---------------------------------------------------------------------------
-
-#[derive(Debug, Serialize, Deserialize, sqlx::FromRow)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct Payment {
     pub id: String,
     pub user_id: String,
@@ -407,6 +568,23 @@ pub struct Payment {
     pub metadata: Option<String>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+impl FromRow for Payment {
+    fn from_row(row: &Row) -> Result<Self, String> {
+        Ok(Self {
+            id: row.get(0).map_err(|e| e.to_string())?,
+            user_id: row.get(1).map_err(|e| e.to_string())?,
+            amount: row.get(2).map_err(|e| e.to_string())?,
+            currency: row.get(3).map_err(|e| e.to_string())?,
+            status: row.get(4).map_err(|e| e.to_string())?,
+            reference: row.get(5).map_err(|e| e.to_string())?,
+            payment_url: row.get(6).map_err(|e| e.to_string())?,
+            metadata: row.get(7).map_err(|e| e.to_string())?,
+            created_at: row.get(8).map_err(|e| e.to_string())?,
+            updated_at: row.get(9).map_err(|e| e.to_string())?,
+        })
+    }
 }
 
 #[derive(Debug, Deserialize)]

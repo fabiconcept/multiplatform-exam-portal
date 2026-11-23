@@ -4,14 +4,20 @@ use actix_web::Error;
 use actix_web::HttpResponse;
 use futures::future::{ok, LocalBoxFuture, Ready};
 
+use crate::database::Database;
+use crate::models::Claims;
+
+use super::auth::hs256_validation;
+
 #[derive(Clone)]
 pub struct AdminAuth {
     pub jwt_secret: String,
+    pub db: Database,
 }
 
 impl AdminAuth {
-    pub fn new(jwt_secret: String) -> Self {
-        Self { jwt_secret }
+    pub fn new(jwt_secret: String, db: Database) -> Self {
+        Self { jwt_secret, db }
     }
 }
 
@@ -31,6 +37,7 @@ where
         ok(AdminAuthMiddleware {
             service,
             jwt_secret: self.jwt_secret.clone(),
+            db: self.db.clone(),
         })
     }
 }
@@ -38,6 +45,7 @@ where
 pub struct AdminAuthMiddleware<S> {
     service: S,
     jwt_secret: String,
+    db: Database,
 }
 
 impl<S, B> Service<ServiceRequest> for AdminAuthMiddleware<S>
@@ -86,13 +94,13 @@ where
 
         let secret = self.jwt_secret.clone();
 
-        let token_data = jsonwebtoken::decode::<crate::models::Claims>(
+        let token_data = jsonwebtoken::decode::<Claims>(
             &token,
             &jsonwebtoken::DecodingKey::from_secret(secret.as_bytes()),
-            &crate::middleware::auth::hs256_validation(),
+            &hs256_validation(),
         );
 
-        let _user_id = match token_data {
+        let user_id = match token_data {
             Ok(td) => td.claims.sub,
             Err(_) => {
                 let response = req.into_response(
@@ -103,10 +111,46 @@ where
             }
         };
 
+        let db = self.db.clone();
+        let secret = self.jwt_secret.clone();
         let fut = self.service.call(req);
         Box::pin(async move {
-            let res = fut.await?;
-            Ok(res.map_into_left_body())
+            let role_result = db.fetch_optional::<(String,)>(
+                "SELECT role FROM users WHERE id = ?",
+                libsql::params![user_id],
+            )
+            .await;
+
+            match role_result {
+                Ok(Some((role,))) if role == "admin" => {
+                    let res = fut.await?;
+                    Ok(res.map_into_left_body())
+                }
+                Ok(Some(_)) => {
+                    let res = fut.await?;
+                    let response = res.into_response(
+                        HttpResponse::Forbidden()
+                            .json(serde_json::json!({"error": "Access denied. Admin privileges required."})),
+                    );
+                    Ok(response.map_into_right_body())
+                }
+                Ok(None) => {
+                    let res = fut.await?;
+                    let response = res.into_response(
+                        HttpResponse::NotFound()
+                            .json(serde_json::json!({"error": "User not found"})),
+                    );
+                    Ok(response.map_into_right_body())
+                }
+                Err(_) => {
+                    let res = fut.await?;
+                    let response = res.into_response(
+                        HttpResponse::InternalServerError()
+                            .json(serde_json::json!({"error": "Database error"})),
+                    );
+                    Ok(response.map_into_right_body())
+                }
+            }
         })
     }
 }
