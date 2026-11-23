@@ -1,0 +1,12 @@
+node_modules/
+.next/
+dist/
+build/
+out/
+.git/
+apps/api/
+apps/backend/
+apps/desktop/
+apps/mobile/
+*.log
+.DS_Store

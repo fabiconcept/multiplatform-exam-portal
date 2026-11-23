@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
+import { formatPrice } from '@/lib/constants';
 
 const faqs = [
   {
@@ -12,7 +13,7 @@ const faqs = [
   {
     question: 'Is it free?',
     answer:
-      'Yes. You can practice with a free set of questions to see how it works. For unlimited access to all subjects and features, there is a one-time activation fee of ₦3,000. No subscriptions. No hidden charges. Pay once, use forever.',
+      `Yes. You can practice with a free set of questions to see how it works. For unlimited access to all subjects and features, there is a one-time activation fee of ${formatPrice()}. No subscriptions. No hidden charges. Pay once, use forever.`,
   },
   {
     question: 'Does it work without internet?',

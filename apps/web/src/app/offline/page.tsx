@@ -1,7 +1,4 @@
-export const metadata = {
-  title: 'Offline',
-  description: 'You are currently offline. Please check your internet connection.',
-};
+"use client";
 
 export default function OfflinePage() {
   return (

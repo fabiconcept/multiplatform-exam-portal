@@ -69,10 +69,7 @@ interface Question {
   subject_id: string
   topic_id?: string
   question_text: string
-  option_a: string
-  option_b: string
-  option_c: string
-  option_d: string
+  options: string[]
   correct_answer: string
   explanation?: string
   difficulty: string
@@ -132,10 +129,7 @@ export default function ExamQuestionsPage() {
     subject_id: '',
     topic_id: '',
     question_text: '',
-    option_a: '',
-    option_b: '',
-    option_c: '',
-    option_d: '',
+    options: ['', '', '', ''] as string[],
     correct_answer: 'A',
     explanation: '',
     difficulty: 'medium',
@@ -254,10 +248,7 @@ export default function ExamQuestionsPage() {
       subject_id: '',
       topic_id: '',
       question_text: '',
-      option_a: '',
-      option_b: '',
-      option_c: '',
-      option_d: '',
+      options: ['', '', '', ''],
       correct_answer: 'A',
       explanation: '',
       difficulty: 'medium',
@@ -270,14 +261,12 @@ export default function ExamQuestionsPage() {
 
   const handleOpenEdit = (q: Question) => {
     setEditingQuestion(q)
+    const opts = (q.options && q.options.length > 0) ? [...q.options] : ['', '', '', '']
     setQuestionForm({
       subject_id: q.subject_id,
       topic_id: q.topic_id || '',
       question_text: q.question_text,
-      option_a: q.option_a,
-      option_b: q.option_b,
-      option_c: q.option_c,
-      option_d: q.option_d,
+      options: opts,
       correct_answer: q.correct_answer,
       explanation: q.explanation || '',
       difficulty: q.difficulty,
@@ -287,6 +276,38 @@ export default function ExamQuestionsPage() {
     if (q.subject_id) fetchTopics(q.subject_id)
     setShowQuestionDialog(true)
   }
+
+  const handleOptionChange = (idx: number, value: string) => {
+    setQuestionForm((prev) => {
+      const options = [...prev.options]
+      options[idx] = value
+      return { ...prev, options }
+    })
+  }
+
+  const addOption = () => {
+    setQuestionForm((prev) =>
+      prev.options.length >= 8 ? prev : { ...prev, options: [...prev.options, ''] }
+    )
+  }
+
+  const removeOption = (idx: number) => {
+    setQuestionForm((prev) => {
+      if (prev.options.length <= 2) return prev
+      const options = prev.options.filter((_, i) => i !== idx)
+      // Keep correct_answer pointing at a valid remaining option.
+      const removedLetter = String.fromCharCode(65 + idx)
+      let correct_answer = prev.correct_answer
+      if (correct_answer === removedLetter) {
+        correct_answer = 'A'
+      } else if (correct_answer.charCodeAt(0) > removedLetter.charCodeAt(0)) {
+        correct_answer = String.fromCharCode(correct_answer.charCodeAt(0) - 1)
+      }
+      return { ...prev, options, correct_answer }
+    })
+  }
+
+  const optionLetter = (idx: number) => String.fromCharCode(65 + idx)
 
   const handleSubjectChange = (subjectId: string) => {
     setQuestionForm((prev) => ({ ...prev, subject_id: subjectId, topic_id: '' }))
@@ -299,8 +320,14 @@ export default function ExamQuestionsPage() {
       toast.error('Question text is required')
       return
     }
-    if (!questionForm.option_a || !questionForm.option_b) {
-      toast.error('At least options A and B are required')
+    const filledOptions = questionForm.options.map((o) => o.trim()).filter(Boolean)
+    if (filledOptions.length < 2) {
+      toast.error('At least 2 options are required')
+      return
+    }
+    const correctIdx = questionForm.correct_answer.charCodeAt(0) - 65
+    if (correctIdx < 0 || correctIdx >= filledOptions.length) {
+      toast.error(`Correct answer must be one of A..${String.fromCharCode(65 + filledOptions.length - 1)}`)
       return
     }
 
@@ -308,9 +335,13 @@ export default function ExamQuestionsPage() {
       setSaving(true)
       const payload = {
         exam_type: slug,
-        ...questionForm,
+        subject_id: questionForm.subject_id,
         topic_id: questionForm.topic_id || undefined,
+        question_text: questionForm.question_text,
+        options: filledOptions,
+        correct_answer: questionForm.correct_answer,
         explanation: questionForm.explanation || undefined,
+        difficulty: questionForm.difficulty,
         year: questionForm.year || undefined,
         year_of_study: questionForm.year_of_study || undefined,
       }
@@ -895,63 +926,69 @@ export default function ExamQuestionsPage() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>Option A</Label>
-                <Input
-                  value={questionForm.option_a}
-                  onChange={(e) =>
-                    setQuestionForm((prev) => ({ ...prev, option_a: e.target.value }))
-                  }
-                />
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <Label>Options ({questionForm.options.length})</Label>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={addOption}
+                    disabled={questionForm.options.length >= 8}
+                    className="text-xs px-2 py-1 rounded border border-input hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    + Add option
+                  </button>
+                </div>
               </div>
               <div className="space-y-2">
-                <Label>Option B</Label>
-                <Input
-                  value={questionForm.option_b}
-                  onChange={(e) =>
-                    setQuestionForm((prev) => ({ ...prev, option_b: e.target.value }))
-                  }
-                />
+                {questionForm.options.map((opt, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <span className="w-8 shrink-0 text-sm font-medium text-muted-foreground">
+                      {optionLetter(idx)}
+                    </span>
+                    <Input
+                      value={opt}
+                      onChange={(e) => handleOptionChange(idx, e.target.value)}
+                      placeholder={`Option ${optionLetter(idx)}`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => removeOption(idx)}
+                      disabled={questionForm.options.length <= 2}
+                      aria-label={`Remove option ${optionLetter(idx)}`}
+                      className="shrink-0 p-2 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 disabled:opacity-30 disabled:cursor-not-allowed"
+                    >
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                      </svg>
+                    </button>
+                  </div>
+                ))}
               </div>
-              <div className="space-y-2">
-                <Label>Option C</Label>
-                <Input
-                  value={questionForm.option_c}
-                  onChange={(e) =>
-                    setQuestionForm((prev) => ({ ...prev, option_c: e.target.value }))
-                  }
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>Option D</Label>
-                <Input
-                  value={questionForm.option_d}
-                  onChange={(e) =>
-                    setQuestionForm((prev) => ({ ...prev, option_d: e.target.value }))
-                  }
-                />
-              </div>
+              <p className="text-xs text-muted-foreground">2–8 options. Questions may have 4 (A–D) or 5 (A–E) options, e.g. NECO.</p>
             </div>
 
             <div className="space-y-2">
               <Label>Correct Answer</Label>
-              <div className="flex gap-4">
-                {(['A', 'B', 'C', 'D'] as const).map((opt) => (
-                  <label key={opt} className="flex items-center gap-2 text-sm">
-                    <input
-                      type="radio"
-                      name="correct_answer"
-                      value={opt}
-                      checked={questionForm.correct_answer === opt}
-                      onChange={(e) =>
-                        setQuestionForm((prev) => ({ ...prev, correct_answer: e.target.value }))
-                      }
-                      className="h-4 w-4"
-                    />
-                    {opt}
-                  </label>
-                ))}
+              <div className="flex flex-wrap gap-4">
+                {questionForm.options.map((_, idx) => {
+                  const opt = optionLetter(idx)
+                  return (
+                    <label key={opt} className="flex items-center gap-2 text-sm">
+                      <input
+                        type="radio"
+                        name="correct_answer"
+                        value={opt}
+                        checked={questionForm.correct_answer === opt}
+                        onChange={(e) =>
+                          setQuestionForm((prev) => ({ ...prev, correct_answer: e.target.value }))
+                        }
+                        className="h-4 w-4"
+                      />
+                      {opt}
+                    </label>
+                  )
+                })}
               </div>
             </div>
 
@@ -1000,11 +1037,11 @@ export default function ExamQuestionsPage() {
                 <code className="text-xs bg-background px-1 py-0.5 rounded">subject</code>,{' '}
                 <code className="text-xs bg-background px-1 py-0.5 rounded">question_text</code>,{' '}
                 <code className="text-xs bg-background px-1 py-0.5 rounded">option_a</code>–{' '}
-                <code className="text-xs bg-background px-1 py-0.5 rounded">option_d</code>,{' '}
+                <code className="text-xs bg-background px-1 py-0.5 rounded">option_f</code> (at least A and B; add C–F for questions with more options, e.g. NECO&apos;s A–E),{' '}
                 <code className="text-xs bg-background px-1 py-0.5 rounded">correct_answer</code>.
               </li>
               <li>
-                The <code className="text-xs bg-background px-1 py-0.5 rounded">exam_type</code> will be automatically set to <strong>{slug}</strong>.
+                Include an <code className="text-xs bg-background px-1 py-0.5 rounded">exam_type</code> column with the exam slug (e.g. <strong>{slug}</strong>) on every row.
               </li>
               <li>
                 <strong>Ensure subjects exist</strong> — Questions are matched by <code className="text-xs bg-background px-1 py-0.5 rounded">subject</code> (name). Create them first if needed.
@@ -1047,13 +1084,15 @@ export default function ExamQuestionsPage() {
             <div className="rounded-md bg-blue-50 p-4 text-sm text-blue-800 dark:bg-blue-950 dark:text-blue-200">
               {importTab === 'csv' ? (
                 <div>
-                  <p className="mb-2 font-medium">Expected CSV format:</p>
+                  <p className="mb-2 font-medium">Expected CSV format (header row required):</p>
                   <code className="block rounded bg-blue-100 p-2 text-xs dark:bg-blue-900">
-                    subject,question_text,option_a,option_b,option_c,option_d,correct_answer,explanation,difficulty
+                    exam_type,subject,question_text,option_a,option_b,option_c,option_d,option_e,correct_answer,explanation,difficulty
                     <br />
-                    Physics,What is 2+2?,2,3,4,5,C,Basic addition,medium
+                    neco,Physics,Which of these is a vector?,Force,Mass,Weight,Time,E,A,Only force has direction,medium
                   </code>
-                  <p className="mt-2 text-xs">Use subject <strong>names</strong> (e.g. "Physics") not IDs. Subjects must already exist for this exam.</p>
+                  <p className="mt-2 text-xs">
+                    Columns are matched by header name, so <code className="bg-blue-100 px-1 rounded dark:bg-blue-900">option_*</code> columns beyond D (up to F) are supported. Leave trailing option columns blank for 4-option questions.
+                  </p>
                 </div>
               ) : (
                 <div>
@@ -1062,17 +1101,17 @@ export default function ExamQuestionsPage() {
                     {`[
   {
     "subject": "Physics",
-    "question_text": "What is 2+2?",
-    "option_a": "2",
-    "option_b": "3",
-    "option_c": "4",
-    "option_d": "5",
-    "correct_answer": "C",
-    "explanation": "Basic addition",
+    "question_text": "Which of these is a vector?",
+    "options": ["Force", "Mass", "Weight", "Time", "E"],
+    "correct_answer": "A",
+    "explanation": "Only force has direction",
     "difficulty": "medium"
   }
 ]`}
                   </code>
+                  <p className="mt-2 text-xs">
+                    Use the <code className="bg-blue-100 px-1 rounded dark:bg-blue-900">options</code> array (any length 2–8), or the legacy <code className="bg-blue-100 px-1 rounded dark:bg-blue-900">option_a</code>–<code className="bg-blue-100 px-1 rounded dark:bg-blue-900">option_f</code> fields.
+                  </p>
                 </div>
               )}
             </div>

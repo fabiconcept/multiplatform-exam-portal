@@ -4,6 +4,7 @@ import { useState, useEffect } from 'react';
 import toast from 'react-hot-toast';
 import { authApi, api, type Exam } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth';
+import { FREE_QUESTION_LIMIT } from '@/lib/constants';
 
 export default function ProfilePage() {
   const { user, token } = useAuthStore();
@@ -346,7 +347,7 @@ export default function ProfilePage() {
             <div className="text-left">
               <p className="font-medium text-neutral-900">Activation Status</p>
               <p className={`text-sm ${user?.is_banned ? 'text-red-600' : user?.is_active ? 'text-success-600' : 'text-warning-600'}`}>
-                {user?.is_banned ? 'Banned — Contact support' : user?.is_active ? 'Activated ✓ Lifetime access' : 'Free Plan — 5 questions limit'}
+                {user?.is_banned ? 'Banned — Contact support' : user?.is_active ? 'Activated ✓ Lifetime access' : `Free Plan — ${FREE_QUESTION_LIMIT} questions limit`}
               </p>
             </div>
           </div>

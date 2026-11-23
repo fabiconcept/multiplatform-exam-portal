@@ -5,7 +5,7 @@ import { useState, useEffect } from 'react';
 const shortcuts = [
   { key: '?', description: 'Show keyboard shortcuts' },
   { key: 'Esc', description: 'Close modal / Exit practice' },
-  { key: 'A-D', description: 'Select answer option (during practice)' },
+  { key: 'A-H', description: 'Select answer option (during practice)' },
   { key: 'P', description: 'Previous question (during practice)' },
   { key: 'N', description: 'Next question (during practice)' },
   { key: '1-9', description: 'Jump to question by number (during practice)' },

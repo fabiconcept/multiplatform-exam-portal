@@ -1,9 +1,12 @@
 /** @type {import('next').NextConfig} */
+const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8080/api';
+const apiOrigin = apiUrl.replace(/\/api$/, '');
+
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   env: {
-    NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8080/api',
+    NEXT_PUBLIC_API_URL: apiUrl,
   },
   images: {
     remotePatterns: [
@@ -32,7 +35,7 @@ const nextConfig = {
               "style-src 'self' 'unsafe-inline'",
               "img-src 'self' data: blob: https://cdn-icons-png.flaticon.com https://*.flaticon.com",
               "font-src 'self'",
-              "connect-src 'self' ws: wss: http://127.0.0.1:8080 http://localhost:8080",
+              `connect-src 'self' ws: wss: ${apiOrigin}`,
               "frame-ancestors 'none'",
               "base-uri 'self'",
               "form-action 'self'",

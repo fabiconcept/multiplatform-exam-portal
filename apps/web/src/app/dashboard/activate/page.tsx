@@ -3,6 +3,7 @@
 import { useState, useEffect } from 'react';
 import { useAuthStore } from '@/stores/auth';
 import { authApi, paymentApi } from '@/lib/api';
+import { ACTIVATION_PRICE_NGN, ACTIVATION_PRICE_KOBO } from '@/lib/constants';
 import { useRouter } from 'next/navigation';
 import toast from 'react-hot-toast';
 
@@ -50,7 +51,7 @@ export default function ActivatePage() {
     <div className="max-w-xl mx-auto px-4 py-10">
       {/* Header */}
       <div className="text-center mb-8">
-        <div className="w-14 h-14 bg-[#f59e0b] rounded-2xl flex items-center justify-center mx-auto mb-4">
+        <div className="w-14 h-14 bg-brand-gold-500 rounded-2xl flex items-center justify-center mx-auto mb-4">
           <svg className="w-7 h-7 text-white" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
             <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
           </svg>
@@ -91,12 +92,12 @@ export default function ActivatePage() {
             onKeyDown={(e) => e.key === 'Enter' && handleRedeem()}
             placeholder="XXXX-XXXX-XXXX-XXXX"
             maxLength={19}
-            className="w-full px-4 py-4 border-2 border-neutral-200 rounded-2xl text-center text-lg font-mono tracking-[0.2em] text-neutral-900 placeholder:text-neutral-300 focus:border-[#f59e0b] focus:ring-4 focus:ring-amber-100 transition-all outline-none uppercase mb-4"
+            className="w-full px-4 py-4 border-2 border-neutral-200 rounded-2xl text-center text-lg font-mono tracking-[0.2em] text-neutral-900 placeholder:text-neutral-300 focus:border-brand-gold-500 focus:ring-4 focus:ring-brand-gold-100 transition-all outline-none uppercase mb-4"
           />
           <button
             onClick={handleRedeem}
             disabled={loading || !key.trim()}
-            className="w-full py-3.5 bg-[#1a1a2e] text-white font-semibold rounded-2xl hover:bg-[#16162a] transition-all disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98]"
+            className="w-full py-3.5 bg-brand-orange-500 text-white font-bold rounded-full hover:bg-brand-orange-600 transition-all disabled:opacity-40 disabled:cursor-not-allowed active:scale-[0.98] shadow-md"
           >
             {loading ? 'Activating...' : 'Activate Now'}
           </button>
@@ -113,7 +114,7 @@ export default function ActivatePage() {
           <p className="text-neutral-500 text-sm mb-6">Your account is now activated with unlimited access.</p>
           <button
             onClick={() => window.location.href = '/dashboard'}
-            className="px-6 py-3 bg-[#1a1a2e] text-white font-semibold rounded-2xl hover:bg-[#16162a] transition-all"
+            className="px-6 py-3 bg-brand-orange-500 text-white font-bold rounded-full hover:bg-brand-orange-600 transition-all shadow-md"
           >
             Go to Dashboard
           </button>
@@ -138,7 +139,7 @@ export default function ActivatePage() {
               </div>
               <div className="flex justify-between text-sm pt-2 border-t border-neutral-100">
                 <span className="text-neutral-500">Amount</span>
-                <span className="font-bold text-lg text-neutral-900">N3,000</span>
+                <span className="font-bold text-lg text-neutral-900">₦{ACTIVATION_PRICE_NGN.toLocaleString('en-NG')}</span>
               </div>
             </div>
           </div>
@@ -162,7 +163,7 @@ export default function ActivatePage() {
             </button>
             <button
               onClick={() => setTab('redeem')}
-              className="flex-1 py-3 bg-[#1a1a2e] text-white font-semibold rounded-2xl hover:bg-[#16162a] transition-all text-sm"
+              className="flex-1 py-3 bg-brand-orange-500 text-white font-bold rounded-full hover:bg-brand-orange-600 transition-all text-sm shadow-md"
             >
               I Have a Key
             </button>
@@ -175,8 +176,8 @@ export default function ActivatePage() {
           <div className="bg-white rounded-3xl border-2 border-neutral-900 p-6 shadow-sm text-center">
             <p className="text-xs font-bold text-neutral-400 uppercase tracking-widest mb-3">Examinery Premium</p>
             <div className="flex items-baseline justify-center gap-1 mb-1">
-              <span className="text-sm font-semibold text-neutral-500">N</span>
-              <span className="text-4xl font-bold text-neutral-900">3,000</span>
+              <span className="text-sm font-semibold text-neutral-500">₦</span>
+              <span className="text-4xl font-bold text-neutral-900">{ACTIVATION_PRICE_NGN.toLocaleString('en-NG')}</span>
             </div>
             <p className="text-sm text-neutral-500">one-time payment</p>
           </div>
@@ -193,7 +194,7 @@ export default function ActivatePage() {
                 'One-time payment — no subscriptions',
               ].map((benefit) => (
                 <div key={benefit} className="flex items-center gap-3 text-sm text-neutral-700">
-                  <svg className="w-4 h-4 text-[#f59e0b] shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                  <svg className="w-4 h-4 text-brand-gold-500 shrink-0" fill="currentColor" viewBox="0 0 20 20">
                     <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                   </svg>
                   {benefit}
@@ -207,7 +208,7 @@ export default function ActivatePage() {
             <p className="text-xs font-bold text-neutral-400 uppercase tracking-widest mb-4">How it works</p>
             <div className="space-y-4">
               {[
-                { step: '1', title: 'Make payment', desc: 'Transfer N3,000 to the bank details provided' },
+                { step: '1', title: 'Make payment', desc: `Transfer ₦${ACTIVATION_PRICE_NGN.toLocaleString('en-NG')} to the bank details provided` },
                 { step: '2', title: 'Receive your key', desc: 'We\'ll send your activation key via WhatsApp within minutes' },
                 { step: '3', title: 'Activate', desc: 'Enter your key and start practicing immediately' },
               ].map((item) => (
@@ -229,7 +230,7 @@ export default function ActivatePage() {
               if (!token) return;
               setLoading(true);
               try {
-                const res = await paymentApi.initPayment(token, 300000);
+                const res = await paymentApi.initPayment(token, ACTIVATION_PRICE_KOBO);
                 window.location.href = res.payment_url;
               } catch (err: any) {
                 toast.error(err?.message || 'Failed to initialize payment');
@@ -237,7 +238,7 @@ export default function ActivatePage() {
               }
             }}
             disabled={loading}
-            className="w-full py-3.5 bg-[#1a1a2e] text-white font-semibold rounded-2xl hover:bg-[#16162a] transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed"
+            className="w-full py-3.5 bg-brand-orange-500 text-white font-bold rounded-full hover:bg-brand-orange-600 transition-all active:scale-[0.98] disabled:opacity-40 disabled:cursor-not-allowed shadow-md"
           >
             {loading ? (
               <span className="inline-flex items-center gap-2">

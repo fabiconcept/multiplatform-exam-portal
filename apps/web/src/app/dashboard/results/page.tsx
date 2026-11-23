@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useState, useEffect, Suspense, useMemo } from 'react';
 import toast from 'react-hot-toast';
+import { optionLetter } from '@/lib/utils';
 
 function ResultsContent() {
   const searchParams = useSearchParams();
@@ -19,6 +20,7 @@ function ResultsContent() {
   const [error, setError] = useState<string | null>(null);
   const [examFilter, setExamFilter] = useState('all');
   const [classFilter, setClassFilter] = useState('all');
+  const [reviewFilter, setReviewFilter] = useState<'all' | 'incorrect' | 'correct'>('all');
 
   useEffect(() => {
     if (!token) {
@@ -90,7 +92,7 @@ function ResultsContent() {
     };
 
     return (
-      <div className="p-4 lg:p-8">
+      <div className="p-4 lg:p-8 pt-14 lg:pt-8">
         <div className="mx-auto">
           <div className="mb-8">
             <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 mb-2">Results</h1>
@@ -167,18 +169,18 @@ function ResultsContent() {
                     href={`/dashboard/results?session=${s.id}`}
                     className="block bg-white rounded-2xl p-5 shadow-sm hover:shadow-md transition-shadow"
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-4">
-                        <div className={`w-14 h-14 rounded-2xl flex items-center justify-center text-xl font-bold ${
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-4 min-w-0">
+                        <div className={`w-14 h-14 rounded-2xl flex items-center justify-center text-xl font-bold shrink-0 ${
                           score >= 70 ? 'bg-green-100 text-green-700'
                             : score >= 50 ? 'bg-yellow-100 text-yellow-700'
                               : 'bg-red-100 text-red-700'
                         }`}>
                           {score}%
                         </div>
-                        <div>
-                          <div className="flex items-center gap-2 mb-1">
-                            <span className="font-semibold text-neutral-900">{getExamName(s.exam_type)}</span>
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 mb-1 flex-wrap">
+                            <span className="font-semibold text-neutral-900 break-words">{getExamName(s.exam_type)}</span>
                             {className && (
                               <span className="px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">
                                 {className}
@@ -190,11 +192,11 @@ function ResultsContent() {
                               {isExpired ? 'Timed Out' : 'Completed'}
                             </span>
                           </div>
-                          <p className="text-sm text-neutral-500">{s.mode} mode &middot; {s.question_count} questions &middot; {s.duration_minutes} min</p>
+                          <p className="text-sm text-neutral-500 break-words">{s.mode} mode &middot; {s.question_count} questions &middot; {s.duration_minutes} min</p>
                           <p className="text-xs text-neutral-400 mt-0.5">{formatDate(s.started_at)}</p>
                         </div>
                       </div>
-                      <svg className="w-5 h-5 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <svg className="w-5 h-5 text-neutral-400 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
                       </svg>
                     </div>
@@ -211,12 +213,12 @@ function ResultsContent() {
   // ─── Loading State ──────────────────────────────────────────────────
   if (loading) {
     return (
-      <div className="p-8">
+      <div className="p-8 pt-14 lg:pt-8">
         <div className="mx-auto space-y-8">
           <div className="h-10 w-48 bg-neutral-200 rounded-lg animate-pulse mb-2" />
           <div className="h-5 w-72 bg-neutral-100 rounded animate-pulse" />
           <div className="bg-gradient-to-br from-neutral-900 to-neutral-800 rounded-3xl p-8">
-            <div className="grid grid-cols-3 gap-8 items-center">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-8 items-center">
               <div className="flex justify-center">
                 <div className="w-32 h-32 rounded-full border-8 border-white/10 animate-pulse" />
               </div>
@@ -239,7 +241,7 @@ function ResultsContent() {
   // ─── Error State ────────────────────────────────────────────────────
   if (error || !results) {
     return (
-      <div className="p-8">
+      <div className="p-8 pt-14 lg:pt-8">
         <div className="mx-auto text-center py-20">
           <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-error-50 flex items-center justify-center">
             <svg className="w-8 h-8 text-error-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -283,8 +285,26 @@ function ResultsContent() {
   const circumference = 2 * Math.PI * 45;
   const strokeDashoffset = circumference - (percentage / 100) * circumference;
 
+  const reviewQuestions = results.questions ?? [];
+  const incorrectCount = reviewQuestions.filter((q) => q.is_correct !== true).length;
+  const correctCount = reviewQuestions.length - incorrectCount;
+  const reviewFilters = [
+    { key: 'all' as const, label: 'All', count: reviewQuestions.length },
+    { key: 'incorrect' as const, label: 'Incorrect', count: incorrectCount },
+    { key: 'correct' as const, label: 'Correct', count: correctCount },
+  ];
+  const visibleQuestions = reviewQuestions
+    .filter((q) =>
+      reviewFilter === 'all'
+        ? true
+        : reviewFilter === 'correct'
+          ? q.is_correct === true
+          : q.is_correct !== true
+    )
+    .sort((a, b) => (a.is_correct === true ? 1 : 0) - (b.is_correct === true ? 1 : 0));
+
   return (
-    <div className="p-4 lg:p-8">
+    <div className="p-4 lg:p-8 pt-14 lg:pt-8">
       <div className="mx-auto space-y-8">
         {/* Header */}
         <div className="flex items-center gap-3 mb-2">
@@ -293,9 +313,9 @@ function ResultsContent() {
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
             </svg>
           </Link>
-          <div>
-            <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900">Exam Results</h1>
-            <p className="text-neutral-600">
+          <div className="min-w-0">
+            <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 break-words">Exam Results</h1>
+            <p className="text-neutral-600 break-words">
               {results.session.exam_type} &middot; {results.session.question_count} questions &middot;{' '}
               {results.session.duration_minutes} min
             </p>
@@ -319,7 +339,7 @@ function ResultsContent() {
 
         {/* Score Card */}
         <div className="bg-gradient-to-br from-neutral-900 to-neutral-800 rounded-3xl p-6 lg:p-8 text-white">
-          <div className="grid grid-cols-3 gap-6 lg:gap-8 items-center">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-6 lg:gap-8 items-center">
             {/* Score Ring */}
             <div className="flex justify-center">
               <div className="relative w-32 h-32 lg:w-36 lg:h-36">
@@ -378,39 +398,41 @@ function ResultsContent() {
           <div className="lg:col-span-2">
             <h2 className="text-xl font-bold text-neutral-900 mb-4">Subject Breakdown</h2>
             <div className="bg-white rounded-2xl shadow-sm overflow-hidden">
-              <table className="w-full">
-                <thead>
-                  <tr className="border-b border-neutral-100">
-                    <th className="text-left py-4 px-6 text-sm font-medium text-neutral-500">Subject</th>
-                    <th className="text-left py-4 px-6 text-sm font-medium text-neutral-500">Score</th>
-                    <th className="text-left py-4 px-6 text-sm font-medium text-neutral-500">Performance</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {results.by_subject.map((sub) => (
-                    <tr key={sub.subject_name} className="border-b border-neutral-50 last:border-0">
-                      <td className="py-4 px-6 font-medium text-neutral-900">{sub.subject_name}</td>
-                      <td className="py-4 px-6 text-neutral-700">{sub.correct}/{sub.total}</td>
-                      <td className="py-4 px-6">
-                        <div className="flex items-center gap-3">
-                          <div className="flex-1 h-2 bg-neutral-100 rounded-full overflow-hidden">
-                            <div className={`h-full rounded-full ${
-                              sub.percentage >= 80 ? 'bg-success-500'
-                                : sub.percentage >= 60 ? 'bg-warning-500'
-                                  : 'bg-error-500'
-                            }`} style={{ width: `${sub.percentage}%` }} />
-                          </div>
-                          <span className={`font-semibold ${
-                            sub.percentage >= 80 ? 'text-success-600'
-                              : sub.percentage >= 60 ? 'text-warning-600'
-                                : 'text-error-600'
-                          }`}>{Math.round(sub.percentage)}%</span>
-                        </div>
-                      </td>
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[480px]">
+                  <thead>
+                    <tr className="border-b border-neutral-100">
+                      <th className="text-left py-4 px-4 sm:px-6 text-sm font-medium text-neutral-500 whitespace-nowrap">Subject</th>
+                      <th className="text-left py-4 px-4 sm:px-6 text-sm font-medium text-neutral-500 whitespace-nowrap">Score</th>
+                      <th className="text-left py-4 px-4 sm:px-6 text-sm font-medium text-neutral-500 whitespace-nowrap">Performance</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {results.by_subject.map((sub) => (
+                      <tr key={sub.subject_name} className="border-b border-neutral-50 last:border-0">
+                        <td className="py-4 px-4 sm:px-6 font-medium text-neutral-900 min-w-[120px]">{sub.subject_name}</td>
+                        <td className="py-4 px-4 sm:px-6 text-neutral-700 whitespace-nowrap">{sub.correct}/{sub.total}</td>
+                        <td className="py-4 px-4 sm:px-6">
+                          <div className="flex items-center gap-3 min-w-[160px]">
+                            <div className="flex-1 h-2 bg-neutral-100 rounded-full overflow-hidden">
+                              <div className={`h-full rounded-full ${
+                                sub.percentage >= 80 ? 'bg-success-500'
+                                  : sub.percentage >= 60 ? 'bg-warning-500'
+                                    : 'bg-error-500'
+                              }`} style={{ width: `${sub.percentage}%` }} />
+                            </div>
+                            <span className={`font-semibold whitespace-nowrap ${
+                              sub.percentage >= 80 ? 'text-success-600'
+                                : sub.percentage >= 60 ? 'text-warning-600'
+                                  : 'text-error-600'
+                            }`}>{Math.round(sub.percentage)}%</span>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
           </div>
 
@@ -447,6 +469,127 @@ function ResultsContent() {
             </div>
           </div>
         </div>
+
+        {/* Question Review */}
+        {reviewQuestions.length > 0 && (
+          <div>
+            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4 mb-4">
+              <div className="min-w-0">
+                <h2 className="text-xl font-bold text-neutral-900">Question Review</h2>
+                <p className="text-sm text-neutral-500 mt-1">
+                  {incorrectCount > 0
+                    ? `You missed ${incorrectCount} question${incorrectCount === 1 ? '' : 's'} — the correct answer is highlighted for each one.`
+                    : 'You answered every question correctly.'}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2 shrink-0">
+                {reviewFilters.map((f) => (
+                  <button
+                    key={f.key}
+                    onClick={() => setReviewFilter(f.key)}
+                    className={`px-4 py-2 rounded-full text-sm font-medium border-2 transition-all ${
+                      reviewFilter === f.key
+                        ? 'border-neutral-900 bg-neutral-900 text-white'
+                        : 'border-neutral-200 text-neutral-600 hover:border-neutral-300'
+                    }`}
+                  >
+                    {f.label} <span className={reviewFilter === f.key ? 'text-white/60' : 'text-neutral-400'}>{f.count}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-4">
+              {visibleQuestions.length === 0 ? (
+                <div className="bg-white rounded-2xl shadow-sm p-8 text-center text-neutral-500">
+                  {reviewFilter === 'correct' ? 'No correct answers to show.' : 'No questions to show here.'}
+                </div>
+              ) : (
+                visibleQuestions.map((q) => {
+                  const answered = Boolean(q.user_answer);
+                  const isCorrect = q.is_correct === true;
+                  const borderColor = isCorrect ? 'border-success-200' : answered ? 'border-error-200' : 'border-warning-200';
+                  const badgeClass = isCorrect
+                    ? 'bg-success-100 text-success-700'
+                    : answered
+                      ? 'bg-error-100 text-error-700'
+                      : 'bg-warning-100 text-warning-700';
+                  const badgeLabel = isCorrect ? 'Correct' : answered ? 'Incorrect' : 'Not answered';
+                  const options = (q.options || [])
+                    .map((text, idx) => ({ key: optionLetter(idx), text }))
+                    .filter((o) => Boolean(o.text));
+
+                  return (
+                    <div key={q.id} className={`bg-white rounded-2xl shadow-sm border-2 ${borderColor} p-4 lg:p-6`}>
+                      <div className="flex flex-wrap items-start justify-between gap-3 mb-3">
+                        <div className="flex flex-wrap items-center gap-2 text-xs min-w-0">
+                          <span className="px-2.5 py-1 rounded-full bg-neutral-100 text-neutral-600 font-medium truncate max-w-[160px]">
+                            {q.subject_name || 'General'}
+                          </span>
+                          <span className="px-2.5 py-1 rounded-full bg-neutral-100 text-neutral-500 font-medium capitalize">
+                            {q.difficulty}
+                          </span>
+                        </div>
+                        <span className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${badgeClass}`}>
+                          {badgeLabel}
+                        </span>
+                      </div>
+
+                      <p className="text-neutral-900 font-medium mb-4 break-words whitespace-pre-wrap">{q.question_text}</p>
+
+                      <div className="space-y-2 mb-4">
+                        {options.map((o) => {
+                          const isAnswer = q.correct_answer?.toUpperCase() === o.key.toUpperCase();
+                          const isPicked = (q.user_answer || '').toUpperCase() === o.key.toUpperCase();
+                          return (
+                            <div
+                              key={o.key}
+                              className={`flex items-start gap-3 rounded-xl border px-3 py-2.5 text-sm ${
+                                isAnswer
+                                  ? 'border-success-300 bg-success-50'
+                                  : isPicked
+                                    ? 'border-error-300 bg-error-50'
+                                    : 'border-neutral-200 bg-white'
+                              }`}
+                            >
+                              <span className={`font-semibold shrink-0 ${isAnswer ? 'text-success-700' : isPicked ? 'text-error-700' : 'text-neutral-500'}`}>
+                                {o.key.toUpperCase()}.
+                              </span>
+                              <span className={`min-w-0 break-words ${isAnswer ? 'text-success-800' : isPicked ? 'text-error-800' : 'text-neutral-600'}`}>
+                                {o.text}
+                              </span>
+                              {(isAnswer || isPicked) && (
+                                <span className={`ml-auto shrink-0 text-[11px] font-semibold uppercase tracking-wide ${
+                                  isAnswer ? 'text-success-600' : 'text-error-600'
+                                }`}>
+                                  {isAnswer ? 'Correct' : 'Your answer'}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {!answered && (
+                        <p className="text-sm text-warning-700 bg-warning-50 border border-warning-200 rounded-xl px-3 py-2 mb-3">
+                          You did not answer this question. The correct answer is{' '}
+                          <span className="font-semibold">{q.correct_answer.toUpperCase()}</span>.
+                        </p>
+                      )}
+
+                      {q.explanation && (
+                        <div className="rounded-xl bg-neutral-50 border border-neutral-100 px-3 py-2.5 text-sm text-neutral-600 break-words">
+                          <span className="font-semibold text-neutral-800">Explanation: </span>
+                          {q.explanation}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
 
         {/* Actions */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 pt-4">
@@ -485,12 +628,12 @@ export default function ResultsPage() {
   return (
     <Suspense
       fallback={
-        <div className="p-8">
+        <div className="p-8 pt-14 lg:pt-8">
           <div className="mx-auto space-y-8">
             <div className="h-10 w-48 bg-neutral-200 rounded-lg animate-pulse" />
             <div className="h-5 w-72 bg-neutral-100 rounded animate-pulse" />
             <div className="bg-gradient-to-br from-neutral-900 to-neutral-800 rounded-3xl p-8">
-              <div className="grid grid-cols-3 gap-8 items-center">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-8 items-center">
                 <div className="flex justify-center">
                   <div className="w-36 h-36 rounded-full border-8 border-white/10 animate-pulse" />
                 </div>

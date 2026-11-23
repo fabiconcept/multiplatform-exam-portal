@@ -1,11 +1,12 @@
 'use client';
 
 import { useState } from 'react';
+import { formatPrice } from '@/lib/constants';
 
 const faqs = [
   {
     question: 'How does the JAMB 8-key system work?',
-    answer: 'The JAMB CBT uses 8 shortcut keys: A, B, C, D to select answers, P for previous question, N for next question, S to skip, and R to reveal the answer (in study mode). These keys work just like the actual JAMB exam interface.',
+    answer: 'The JAMB CBT uses shortcut keys A, B, C, D (and further letters where a question has more options) to select answers, P for previous question, N for next question, S to skip, and R to reveal the answer (in study mode). These keys work just like the actual JAMB exam interface.',
   },
   {
     question: 'What is the difference between Study Mode and Exam Mode?',
@@ -21,7 +22,7 @@ const faqs = [
   },
   {
     question: 'How do I activate the app?',
-    answer: 'The app costs a one-time fee of ₦3,000. You can pay via bank transfer, card, or USSD. After payment, your account is instantly activated with lifetime access.',
+    answer: `The app costs a one-time fee of ${formatPrice()}. You can pay via bank transfer, card, or USSD. After payment, your account is instantly activated with lifetime access.`,
   },
   {
     question: 'Are the questions up to date?',

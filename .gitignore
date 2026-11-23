@@ -45,3 +45,4 @@ apps/desktop/release/
 *.pem
 *.key
 admin-todo.md
+.vercel

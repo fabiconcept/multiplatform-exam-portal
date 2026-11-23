@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { authApi } from '@/lib/api';
 import { useAuthStore } from '@/stores/auth';
+import { ACTIVATION_PRICE_NGN, formatPrice } from '@/lib/constants';
 import toast from 'react-hot-toast';
 
 interface ActivationModalProps {
@@ -28,7 +29,8 @@ export function ActivationModal({
   const [key, setKey] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [tab, setTab] = useState<'redeem' | 'buy'>('redeem');
+  // Default to "Get Key" — users hitting this prompt don't have a key yet
+  const [tab, setTab] = useState<'redeem' | 'buy'>('buy');
 
   if (!open) return null;
 
@@ -73,24 +75,24 @@ export function ActivationModal({
         </button>
 
         {/* Header */}
-        <div className="bg-[#1a1a2e] px-8 pt-10 pb-10 text-center">
-          <div className="w-14 h-14 bg-[#f59e0b] flex items-center justify-center mx-auto mb-4 rounded-2xl">
+        <div className="bg-brand-teal-800 px-8 pt-10 pb-10 text-center">
+          <div className="w-14 h-14 bg-brand-gold-500 flex items-center justify-center mx-auto mb-4 rounded-2xl">
             <svg className="w-7 h-7 text-white" fill="none" stroke="currentColor" strokeWidth={2.5} viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
             </svg>
           </div>
           <h2 className="text-xl font-bold text-white mb-1">{title}</h2>
-          <p className="text-white/50 text-sm">{subtitle || 'One payment. Lifetime access.'}</p>
+          <p className="text-brand-gold-200 text-sm">{subtitle || `One payment of ${formatPrice()}. Lifetime access.`}</p>
 
           {showLimit !== undefined && showUsed !== undefined && (
-            <div className="mt-5 bg-white/5 rounded-xl p-3 border border-white/10">
+            <div className="mt-5 bg-white/10 rounded-xl p-3 border border-white/15">
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-xs text-white/50">Free questions used</span>
+                <span className="text-xs text-white/60">Free questions used</span>
                 <span className="text-xs font-bold text-white">{showUsed} / {showLimit}</span>
               </div>
-              <div className="h-1.5 bg-white/10 rounded-full overflow-hidden">
+              <div className="h-1.5 bg-white/15 rounded-full overflow-hidden">
                 <div
-                  className="h-full bg-[#f59e0b] rounded-full"
+                  className="h-full bg-brand-gold-400 rounded-full"
                   style={{ width: `${Math.min(100, (showUsed / showLimit) * 100)}%` }}
                 />
               </div>
@@ -102,20 +104,20 @@ export function ActivationModal({
         <div className="px-8 -mt-5">
           <div className="bg-white rounded-2xl shadow-lg border border-neutral-200 p-1 flex">
             <button
-              onClick={() => setTab('redeem')}
-              className={`flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                tab === 'redeem' ? 'bg-[#1a1a2e] text-white shadow-md' : 'text-neutral-500 hover:text-neutral-700'
-              }`}
-            >
-              Have a Key
-            </button>
-            <button
               onClick={() => setTab('buy')}
               className={`flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all ${
-                tab === 'buy' ? 'bg-[#1a1a2e] text-white shadow-md' : 'text-neutral-500 hover:text-neutral-700'
+                tab === 'buy' ? 'bg-brand-teal-700 text-white shadow-md' : 'text-neutral-500 hover:text-neutral-700'
               }`}
             >
               Get Key
+            </button>
+            <button
+              onClick={() => setTab('redeem')}
+              className={`flex-1 py-2.5 rounded-xl text-sm font-semibold transition-all ${
+                tab === 'redeem' ? 'bg-brand-teal-700 text-white shadow-md' : 'text-neutral-500 hover:text-neutral-700'
+              }`}
+            >
+              Have a Key
             </button>
           </div>
         </div>
@@ -143,7 +145,7 @@ export function ActivationModal({
               <button
                 onClick={handleActivate}
                 disabled={loading || !key.trim()}
-                className="w-full py-3.5 bg-[#1a1a2e] text-white font-semibold rounded-2xl hover:bg-[#16162a] transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-lg active:scale-[0.98]"
+                className="w-full py-3.5 bg-brand-orange-500 text-white font-bold rounded-full hover:bg-brand-orange-600 transition-all disabled:opacity-40 disabled:cursor-not-allowed shadow-lg active:scale-[0.98]"
               >
                 {loading ? (
                   <span className="inline-flex items-center gap-2">
@@ -157,8 +159,8 @@ export function ActivationModal({
             <div>
               <div className="border-2 border-neutral-900 bg-white rounded-2xl p-5 mb-5">
                 <div className="flex items-baseline justify-center gap-1 mb-1">
-                  <span className="text-sm font-semibold text-neutral-500">N</span>
-                  <span className="text-3xl font-bold text-neutral-900">3,000</span>
+                  <span className="text-sm font-semibold text-neutral-500">₦</span>
+                  <span className="text-3xl font-bold text-neutral-900">{ACTIVATION_PRICE_NGN.toLocaleString('en-NG')}</span>
                 </div>
                 <p className="text-center text-xs text-neutral-500">one-time payment</p>
               </div>
@@ -168,10 +170,11 @@ export function ActivationModal({
                   onClose();
                   window.location.href = '/dashboard/activate';
                 }}
-                className="w-full py-3.5 bg-[#1a1a2e] text-white font-semibold rounded-2xl hover:bg-[#16162a] transition-all shadow-lg active:scale-[0.98]"
+                className="w-full py-3.5 bg-orange-500 text-white font-bold rounded-full hover:bg-orange-600 transition-all shadow-lg active:scale-[0.98]"
               >
-                Get Activation Key
+                Activate for {formatPrice()}
               </button>
+              <p className="text-xs text-center text-neutral-400 mt-2">One-time payment — no subscriptions</p>
             </div>
           )}
 
@@ -186,7 +189,7 @@ export function ActivationModal({
                 'Performance analytics',
               ].map((benefit) => (
                 <div key={benefit} className="flex items-center gap-2 text-sm text-neutral-600">
-                  <svg className="w-4 h-4 text-[#f59e0b] shrink-0" fill="currentColor" viewBox="0 0 20 20">
+                  <svg className="w-4 h-4 text-brand-gold-500 shrink-0" fill="currentColor" viewBox="0 0 20 20">
                     <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                   </svg>
                   {benefit}
@@ -199,7 +202,7 @@ export function ActivationModal({
             onClick={onClose}
             className="w-full mt-4 py-2 text-sm text-neutral-400 font-medium hover:text-neutral-600 transition-colors"
           >
-            Maybe later
+            Not now
           </button>
         </div>
       </div>

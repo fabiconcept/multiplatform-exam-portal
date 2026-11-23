@@ -5,6 +5,9 @@ import { authApi, publicExamApi, sessionApi, bookmarkApi, Exam, Subject, Session
 import { useAuthStore } from '@/stores/auth';
 import toast from 'react-hot-toast';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
+import { optionLetter } from '@/lib/utils';
+import { FREE_QUESTION_LIMIT, formatPrice } from '@/lib/constants';
 import { ActivationModal } from '@/components/dashboard/ActivationModal';
 
 function ExamIconSmall({ iconUrl }: { iconUrl?: string }) {
@@ -103,6 +106,7 @@ export default function PracticePage() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [questions, setQuestions] = useState<SessionQuestion[]>([]);
   const [sessionLoading, setSessionLoading] = useState(false);
+  const [quickStarting, setQuickStarting] = useState(false);
   const [questionResults, setQuestionResults] = useState<Record<string, { correct: boolean; correct_answer: string }>>({});
   const [bookmarkedQuestions, setBookmarkedQuestions] = useState<Set<string>>(new Set());
   const [submitting, setSubmitting] = useState(false);
@@ -154,6 +158,21 @@ export default function PracticePage() {
       .finally(() => setExamsLoading(false));
   }, [token]);
 
+  // ─── Honor /dashboard/practice?exam=<slug> deep links (dashboard cards) ─
+  useEffect(() => {
+    if (examsLoading || exams.length === 0) return;
+    if (step !== 'type') return;
+    const slug = new URLSearchParams(window.location.search).get('exam');
+    if (!slug) return;
+    const exam = exams.find(e => e.slug === slug);
+    if (exam && (exam.question_count ?? 0) > 0) {
+      // Clean the URL so back/refresh doesn't re-trigger
+      window.history.replaceState(null, '', window.location.pathname);
+      handleSelectExam(exam);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [examsLoading, exams, step]);
+
   // ─── Fetch in-progress sessions ─────────────────────────────────────
   useEffect(() => {
     if (!token) return;
@@ -203,7 +222,7 @@ export default function PracticePage() {
         trackQuestionUsage(qKey);
       }
       // Also block if free limit is reached
-      if (Object.keys(answers).length >= 5) {
+      if (Object.keys(answers).length >= FREE_QUESTION_LIMIT) {
         setBlockedQuestion(true);
       }
     }
@@ -215,20 +234,56 @@ export default function PracticePage() {
     setFilterOptions(null);
     setSubjectsLoading(true);
     publicExamApi.listExamSubjects(exam.id)
-      .then(res => setSubjects(res.subjects || []))
+      .then(res => {
+        const subs = res.subjects || [];
+        setSubjects(subs);
+        // Smart default: pre-select all subjects (capped by max_subjects)
+        const maxS = exam.max_subjects ?? 0;
+        const autoSelected = (maxS > 0 ? subs.slice(0, maxS) : subs).map(s => s.id);
+        setConfig(prev => ({ ...prev, subjects: autoSelected }));
+      })
       .catch(() => toast.error('Failed to load subjects'))
       .finally(() => setSubjectsLoading(false));
     setStep('subjects');
   };
 
-  // ─── Proceed to filters or config step ───────────────────────────────
-  const handleProceedFromSubjects = () => {
-    if (!currentExam || !token) return;
-    const configuredFilters: string[] = (() => { try { return JSON.parse(currentExam.filters || '[]'); } catch { return []; } })();
-    if (configuredFilters.length === 0) {
-      setStep('config');
-      return;
+  // ─── Quick Start: first available exam, all subjects, study mode ──────
+  const handleQuickStart = async () => {
+    const exam = exams.find(e => (e.question_count ?? 0) > 0);
+    if (!exam || !token) return;
+    setQuickStarting(true);
+    try {
+      const res = await publicExamApi.listExamSubjects(exam.id);
+      const subs = res.subjects || [];
+      if (subs.length === 0) {
+        toast.error('No subjects available yet');
+        return;
+      }
+      const maxS = exam.max_subjects ?? 0;
+      const selected = (maxS > 0 ? subs.slice(0, maxS) : subs).map(s => s.id);
+      await handleStartSession('study', {
+        examType: exam.slug,
+        examId: exam.id,
+        subjects: selected,
+        questionCount: 30,
+        duration: 60,
+        filterValues: {},
+      });
+    } catch {
+      toast.error('Failed to start quick practice');
+    } finally {
+      setQuickStarting(false);
     }
+  };
+
+  // ─── Proceed straight to config (filters are optional/advanced) ───────
+  const handleProceedFromSubjects = () => {
+    setStep('config');
+  };
+
+  // ─── Open the optional filters step from config ───────────────────────
+  const handleOpenFilters = () => {
+    if (!currentExam) return;
     setFilterOptionsLoading(true);
     setStep('filters');
     publicExamApi.getExamFilterValues(currentExam.id)
@@ -308,7 +363,7 @@ export default function PracticePage() {
           .then(res => {
             if (res.session.status === 'in_progress') {
               setSessionId(continueId);
-              const freeLimit = 5;
+              const freeLimit = FREE_QUESTION_LIMIT;
               const isUserActivated = !user?.is_banned && (user?.is_active || usageStatus?.is_activated || false);
               const effectiveQuestions = (!isUserActivated && res.questions.length > freeLimit)
                 ? res.questions.slice(0, freeLimit)
@@ -353,7 +408,7 @@ export default function PracticePage() {
             if (res.session.status === 'in_progress') {
               setSessionId(state.sessionId);
               // Cap questions for free users at the frontend level
-              const freeLimit = 5;
+              const freeLimit = FREE_QUESTION_LIMIT;
               const isUserActivated = !user?.is_banned && (user?.is_active || usageStatus?.is_activated || false);
               const effectiveQuestions = (!isUserActivated && res.questions.length > freeLimit)
                 ? res.questions.slice(0, freeLimit)
@@ -444,7 +499,7 @@ export default function PracticePage() {
   handleAutoSubmitRef.current = handleAutoSubmit;
 
   // ─── Start session ─────────────────────────────────────────────────────
-  const handleStartSession = async (mode: PracticeMode) => {
+  const handleStartSession = async (mode: PracticeMode, override?: Partial<ExamConfig>) => {
     if (!token) return;
     // Block free users with no remaining questions
     if (!isActivated && usageStatus?.remaining !== undefined && usageStatus.remaining <= 0) {
@@ -452,19 +507,25 @@ export default function PracticePage() {
       setShowActivationModal(true);
       return;
     }
-    setConfig(prev => ({ ...prev, mode }));
+    const effectiveConfig: ExamConfig = override ? { ...config, ...override, mode } : { ...config, mode };
+    setConfig(effectiveConfig);
     setIsExpired(false);
     setSessionLoading(true);
+    // Free users: cap requested count to remaining so the server splits correctly
+    const freeRemainingNow = usageStatus?.remaining ?? FREE_QUESTION_LIMIT;
+    const requestedCount = isActivated
+      ? effectiveConfig.questionCount
+      : Math.min(effectiveConfig.questionCount, Math.max(1, freeRemainingNow));
     try {
       const created = await sessionApi.createSession(token, {
-        exam_type: config.examType,
+        exam_type: effectiveConfig.examType,
         mode,
-        subjects: config.subjects,
-        question_count: config.questionCount,
-        duration_minutes: config.duration,
+        subjects: effectiveConfig.subjects,
+        question_count: requestedCount,
+        duration_minutes: effectiveConfig.duration,
         filter_values: (() => {
           const cleaned: Record<string, string | string[]> = {};
-          for (const [k, v] of Object.entries(config.filterValues)) {
+          for (const [k, v] of Object.entries(effectiveConfig.filterValues)) {
             if (Array.isArray(v)) { if (v.length > 0) cleaned[k] = v; }
             else if (v) cleaned[k] = v;
           }
@@ -475,7 +536,7 @@ export default function PracticePage() {
 
       const res = await sessionApi.getSession(token, created.id);
       // Cap questions for free users at the frontend level
-      const freeLimit = 5;
+      const freeLimit = FREE_QUESTION_LIMIT;
       const isUserActivated = !user?.is_banned && (user?.is_active || usageStatus?.is_activated || false);
       const effectiveQuestions = (!isUserActivated && res.questions.length > freeLimit)
         ? res.questions.slice(0, freeLimit)
@@ -494,7 +555,7 @@ export default function PracticePage() {
         setTimeRemaining(remaining);
         setTimerActive(remaining > 0);
       } else {
-        const totalSeconds = (res.session.duration_minutes || config.duration) * 60;
+        const totalSeconds = (res.session.duration_minutes || effectiveConfig.duration) * 60;
         setTimeRemaining(totalSeconds);
         setTimerActive(true);
       }
@@ -504,11 +565,11 @@ export default function PracticePage() {
       if (e?.status === 429) {
         try {
           const res = await sessionApi.listSessions(token);
-          const existing = (res.sessions || []).find(s => s.status === 'in_progress' && s.exam_type === config.examType && s.mode === mode);
+          const existing = (res.sessions || []).find(s => s.status === 'in_progress' && s.exam_type === effectiveConfig.examType && s.mode === mode);
           if (existing) {
             const sessionRes = await sessionApi.getSession(token, existing.id);
             setSessionId(existing.id);
-            const freeLimit = 5;
+      const freeLimit = FREE_QUESTION_LIMIT;
             const isUserActivated = !user?.is_banned && (user?.is_active || usageStatus?.is_activated || false);
             const effectiveQuestions = (!isUserActivated && sessionRes.questions.length > freeLimit)
               ? sessionRes.questions.slice(0, freeLimit)
@@ -526,7 +587,7 @@ export default function PracticePage() {
               setTimeRemaining(remaining);
               setTimerActive(remaining > 0);
             } else {
-              const totalSeconds = (sessionRes.session.duration_minutes || config.duration) * 60;
+              const totalSeconds = (sessionRes.session.duration_minutes || effectiveConfig.duration) * 60;
               setTimeRemaining(totalSeconds);
               setTimerActive(true);
             }
@@ -553,7 +614,7 @@ export default function PracticePage() {
     // Block if free limit is reached (5 answered questions for non-activated users)
     if (!isActivated) {
       const answeredCount = Object.keys(answers).length;
-      if (answeredCount >= 5) {
+      if (answeredCount >= FREE_QUESTION_LIMIT) {
         setBlockedQuestion(true);
         setShowActivationModal(true);
         return;
@@ -703,11 +764,20 @@ export default function PracticePage() {
     const q = questions[currentQuestion];
     if (!q) return;
 
-    const keyMap: Record<string, string> = { a: 'A', b: 'B', c: 'C', d: 'D', p: 'prev', n: 'next' };
-    const action = keyMap[key.toLowerCase()];
-    if (action === 'prev' && config.mode === 'study') setCurrentQuestion((prev) => Math.max(0, prev - 1));
-    else if (action === 'next') setCurrentQuestion((prev) => Math.min(questions.length - 1, prev + 1));
-    else if (['A', 'B', 'C', 'D'].includes(action)) handleAnswerSelect(q, action);
+    const k = key.toLowerCase();
+    if (k === 'p' && config.mode === 'study') {
+      setCurrentQuestion((prev) => Math.max(0, prev - 1));
+      return;
+    }
+    if (k === 'n') {
+      setCurrentQuestion((prev) => Math.min(questions.length - 1, prev + 1));
+      return;
+    }
+    // A..H maps to option indices 0..7, limited by this question's option count.
+    if (k >= 'a' && k <= 'h') {
+      const idx = k.charCodeAt(0) - 97;
+      if (idx < q.options.length) handleAnswerSelect(q, optionLetter(idx));
+    }
   }, [step, questions, currentQuestion, config.mode]);
 
   useEffect(() => {
@@ -764,13 +834,13 @@ export default function PracticePage() {
 
     return (
       <>
-      <div className="p-8" tabIndex={0}>
+      <div className="p-8 pt-14 lg:pt-8" tabIndex={0}>
         {/* Activation Modal */}
         <ActivationModal
           open={showActivationModal}
           onClose={() => setShowActivationModal(false)}
           title="Question Limit Reached"
-          subtitle={`You've used all ${usageStatus?.limit || 5} free questions. Activate your account to continue practicing.`}
+          subtitle={`You've used all ${usageStatus?.limit || FREE_QUESTION_LIMIT} free questions. Activate your account to continue practicing.`}
           showLimit={usageStatus?.limit}
           showUsed={usageStatus?.total_used}
           onActivated={() => fetchUsageStatus()}
@@ -798,7 +868,7 @@ export default function PracticePage() {
             </div>
             <button
               onClick={() => setShowActivationModal(true)}
-              className="px-4 py-2 bg-neutral-900 text-white text-sm font-medium rounded-full hover:bg-neutral-800 transition-all"
+              className="px-4 py-2 bg-brand-orange-500 text-white text-sm font-bold rounded-full hover:bg-brand-orange-600 transition-all shadow-sm"
             >
               Activate
             </button>
@@ -822,7 +892,7 @@ export default function PracticePage() {
                 <p className="text-xs text-neutral-500">
                   Question {currentQuestion + 1} of {questions.length}
                   {config.mode === 'exam' && (
-                    <span className="ml-2 text-primary-600 font-medium">
+                    <span className="ml-2 text-brand-teal-600 font-medium">
                       ({Object.keys(answers).length} answered)
                     </span>
                   )}
@@ -854,7 +924,7 @@ export default function PracticePage() {
             </div>
           </div>
           <div className="mt-3 h-1.5 bg-neutral-100 rounded-full overflow-hidden">
-            <div className="h-full bg-primary-500 rounded-full transition-all" style={{ width: `${((currentQuestion + 1) / questions.length) * 100}%` }} />
+            <div className="h-full bg-brand-teal-500 rounded-full transition-all" style={{ width: `${((currentQuestion + 1) / questions.length) * 100}%` }} />
           </div>
         </div>
 
@@ -868,10 +938,10 @@ export default function PracticePage() {
                   </svg>
                 </div>
                 <h3 className="text-lg font-bold text-neutral-900 mb-2">Free Question Limit Reached</h3>
-                <p className="text-sm text-neutral-600 mb-5 max-w-xs">You&apos;ve used all {usageStatus?.limit || 5} free questions. Activate your account to continue practicing.</p>
+                <p className="text-sm text-neutral-600 mb-5 max-w-xs">You&apos;ve used all {usageStatus?.limit || FREE_QUESTION_LIMIT} free questions. Activate your account to continue practicing.</p>
                 <button
                   onClick={() => setShowActivationModal(true)}
-                  className="px-6 py-2.5 bg-neutral-900 text-white rounded-full text-sm font-medium hover:bg-neutral-800 transition-all"
+                  className="px-6 py-2.5 bg-brand-orange-500 text-white rounded-full text-sm font-bold hover:bg-brand-orange-600 transition-all shadow-md"
                 >
                   Activate Account
                 </button>
@@ -880,7 +950,7 @@ export default function PracticePage() {
               <div className="bg-white rounded-2xl p-4 lg:p-6 shadow-sm mb-4 relative">
                 <div className="flex items-center justify-between mb-4">
                   <div className="flex items-center gap-2 min-w-0">
-                    <span className="text-xs font-medium px-3 py-1 bg-primary-100 text-primary-700 rounded-full shrink-0">Q{currentQuestion + 1}</span>
+                    <span className="text-xs font-medium px-3 py-1 bg-brand-teal-100 text-brand-teal-700 rounded-full shrink-0">Q{currentQuestion + 1}</span>
                     <span className="text-xs text-neutral-500 truncate">{q.subject_name}</span>
                     {q.topic_name && <span className="text-xs text-neutral-400 hidden sm:inline">• {q.topic_name}</span>}
                     <span className="text-xs px-2 py-0.5 bg-neutral-100 text-neutral-500 rounded-full shrink-0">{q.difficulty}</span>
@@ -902,8 +972,8 @@ export default function PracticePage() {
                 </div>
                 <h3 className="text-base lg:text-lg text-neutral-900 mb-6 leading-relaxed">{q.question_text}</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Answer options">
-                  {(['A', 'B', 'C', 'D'] as const).map((option) => {
-                    const optionText = option === 'A' ? q.option_a : option === 'B' ? q.option_b : option === 'C' ? q.option_c : q.option_d;
+                  {q.options.map((optionText, idx) => {
+                    const option = optionLetter(idx);
                     const isSelected = selectedAnswer === option;
                     const isCorrect = qResult?.correct_answer === option;
                     const isWrong = isSelected && qResult && !qResult.correct;
@@ -926,7 +996,7 @@ export default function PracticePage() {
                                   : 'border-neutral-200 opacity-50'
                               : 'border-neutral-200 opacity-50'
                             : isSelected
-                              ? 'border-primary-500 bg-primary-50'
+                              ? 'border-brand-teal-500 bg-brand-teal-50'
                               : 'border-neutral-200 hover:border-neutral-300 hover:bg-neutral-50'
                         }`}
                       >
@@ -940,10 +1010,10 @@ export default function PracticePage() {
                                     ? 'bg-error-500 text-white'
                                     : 'bg-neutral-100 text-neutral-600'
                                 : isSelected
-                                  ? 'bg-primary-500 text-neutral-900'
+                                  ? 'bg-brand-teal-500 text-white'
                                   : 'bg-neutral-100 text-neutral-600'
                               : isSelected
-                                ? 'bg-primary-500 text-neutral-900'
+                                ? 'bg-brand-teal-500 text-white'
                                 : 'bg-neutral-100 text-neutral-600'
                           }`}>{option}</span>
                           <span className="text-sm lg:text-base text-neutral-700">{optionText}</span>
@@ -990,7 +1060,7 @@ export default function PracticePage() {
                     <button
                       onClick={() => { if (currentQuestion < questions.length - 1) setCurrentQuestion((prev) => prev + 1); }}
                       disabled={currentQuestion === questions.length - 1 || isExpired}
-                      className="w-full py-2.5 bg-neutral-900 text-white rounded-xl text-sm font-medium hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                      className="w-full py-2.5 bg-brand-orange-500 text-white rounded-xl text-sm font-bold hover:bg-brand-orange-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
                     >
                       {currentQuestion === questions.length - 1 ? 'Finish Session' : 'Next Question →'}
                     </button>
@@ -1015,7 +1085,7 @@ export default function PracticePage() {
                   onClick={() => { if (currentQuestion < questions.length - 1) setCurrentQuestion((prev) => prev + 1); }}
                   disabled={currentQuestion === questions.length - 1 || blockedQuestion || isExpired}
                   aria-label="Go to next question"
-                  className="px-5 py-2.5 bg-neutral-900 text-white rounded-full text-sm font-medium hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+                  className="px-5 py-2.5 bg-brand-orange-500 text-white rounded-full text-sm font-bold hover:bg-brand-orange-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-sm"
                 >
                   Next →
                 </button>
@@ -1034,7 +1104,7 @@ export default function PracticePage() {
                   const isAnswered = !!answers[q.id];
                   const isCurrent = i === currentQuestion;
                   // Lock questions beyond free limit for non-activated users
-                  const isOverFreeLimit = !isActivated && !isCurrent && Object.keys(answers).length >= 5 && i >= 5;
+                  const isOverFreeLimit = !isActivated && !isCurrent && Object.keys(answers).length >= FREE_QUESTION_LIMIT && i >= FREE_QUESTION_LIMIT;
                   const isLocked = isOverFreeLimit || (!isActivated && blockedQuestion && i > currentQuestion) || isExpired;
                   const isFuture = config.mode === 'exam' && i > currentQuestion && !isAnswered;
                   return (
@@ -1046,7 +1116,7 @@ export default function PracticePage() {
                       className={`w-full aspect-square rounded-lg text-xs font-medium transition-all ${
                         isLocked || isFuture
                           ? 'bg-neutral-200 text-neutral-400 cursor-not-allowed'
-                          : isCurrent ? 'bg-primary-500 text-neutral-900' : isAnswered ? 'bg-success-100 text-success-700' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
+                          : isCurrent ? 'bg-brand-teal-500 text-white' : isAnswered ? 'bg-success-100 text-success-700' : 'bg-neutral-100 text-neutral-600 hover:bg-neutral-200'
                       }`}
                     >
                       {i + 1}
@@ -1055,7 +1125,7 @@ export default function PracticePage() {
                 })}
               </div>
               <div className="mt-3 flex items-center gap-4 text-xs text-neutral-500">
-                <span className="flex items-center gap-1"><span className="w-3 h-3 bg-primary-500 rounded" /> Current</span>
+                <span className="flex items-center gap-1"><span className="w-3 h-3 bg-brand-teal-500 rounded" /> Current</span>
                 <span className="flex items-center gap-1"><span className="w-3 h-3 bg-success-100 rounded" /> Answered</span>
                 {config.mode === 'exam' && <span className="flex items-center gap-1"><span className="w-3 h-3 bg-neutral-200 rounded" /> Locked</span>}
               </div>
@@ -1064,17 +1134,26 @@ export default function PracticePage() {
             {/* Keyboard shortcuts - hidden on mobile */}
             <div className="bg-white rounded-2xl p-4 shadow-sm hidden lg:block">
               <p className="text-sm font-medium text-neutral-700 mb-3">Keyboard Shortcuts</p>
-              <div className={`grid gap-2 ${config.mode === 'exam' ? 'grid-cols-5' : 'grid-cols-4'}`}>
-                {['A', 'B', 'C', 'D', ...(config.mode === 'study' ? ['P'] : []), 'N'].map((key) => (
-                  <button key={key} onClick={() => handleKeyPress(key.toLowerCase())}
-                    className="py-2 bg-neutral-100 rounded-lg text-sm font-bold hover:bg-neutral-200 transition-colors"
-                    title={key === 'P' ? 'Previous' : key === 'N' ? 'Next' : `Option ${key}`}>{key}</button>
-                ))}
-              </div>
-              <div className="mt-2 text-xs text-neutral-500 space-y-0.5">
-                <p>A-D: Select answer</p>
-                {config.mode === 'study' ? <p>P: Previous | N: Next</p> : <p>N: Next question</p>}
-              </div>
+              {(() => {
+                const optCount = q?.options.length ?? 4;
+                const optKeys = Array.from({ length: optCount }, (_, i) => optionLetter(i));
+                const allKeys = config.mode === 'study' ? [...optKeys, 'P', 'N'] : [...optKeys, 'N'];
+                return (
+                  <>
+                    <div className={`grid gap-2 ${config.mode === 'exam' ? 'grid-cols-5' : 'grid-cols-4'}`}>
+                      {allKeys.map((key) => (
+                        <button key={key} onClick={() => handleKeyPress(key.toLowerCase())}
+                          className="py-2 bg-neutral-100 rounded-lg text-sm font-bold hover:bg-neutral-200 transition-colors"
+                          title={key === 'P' ? 'Previous' : key === 'N' ? 'Next' : `Option ${key}`}>{key}</button>
+                      ))}
+                    </div>
+                    <div className="mt-2 text-xs text-neutral-500 space-y-0.5">
+                      <p>{optKeys[0]}-{optKeys[optKeys.length - 1]}: Select answer</p>
+                      {config.mode === 'study' ? <p>P: Previous | N: Next</p> : <p>N: Next question</p>}
+                    </div>
+                  </>
+                );
+              })()}
             </div>
 
             {/* Calculator */}
@@ -1099,7 +1178,7 @@ export default function PracticePage() {
 
             <div className="space-y-2">
               <button
-                className="w-full py-3 bg-primary-500 text-neutral-900 rounded-xl font-semibold hover:bg-primary-400 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                className="w-full py-3 bg-brand-orange-500 text-white rounded-full font-bold hover:bg-brand-orange-600 transition-all disabled:opacity-50 disabled:cursor-not-allowed shadow-md active:scale-[0.98]"
                 onClick={() => setShowSubmitConfirm(true)}
                 disabled={submitting || isExpired}
                 aria-label={`Submit ${config.mode === 'exam' ? 'exam' : 'practice session'}`}
@@ -1124,9 +1203,9 @@ export default function PracticePage() {
         <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/50" onClick={() => setShowSubmitConfirm(false)}>
           <div className="bg-white rounded-2xl p-6 max-w-sm w-full mx-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
             <div className={`w-12 h-12 rounded-full flex items-center justify-center mx-auto mb-4 ${
-              config.mode === 'exam' ? 'bg-warning-100' : 'bg-primary-100'
+              config.mode === 'exam' ? 'bg-warning-100' : 'bg-brand-teal-100'
             }`}>
-              <svg className={`w-6 h-6 ${config.mode === 'exam' ? 'text-warning-600' : 'text-primary-600'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg className={`w-6 h-6 ${config.mode === 'exam' ? 'text-warning-600' : 'text-brand-teal-600'}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
               </svg>
             </div>
@@ -1146,7 +1225,7 @@ export default function PracticePage() {
               <button onClick={() => setShowSubmitConfirm(false)} className="flex-1 px-4 py-2.5 rounded-xl border-2 border-neutral-200 text-neutral-700 font-medium hover:bg-neutral-50 transition-colors">
                 Cancel
               </button>
-              <button onClick={() => { setShowSubmitConfirm(false); handleSubmitSession(); }} className="flex-1 px-4 py-2.5 rounded-xl bg-primary-500 text-neutral-900 font-semibold hover:bg-primary-400 transition-colors">
+              <button onClick={() => { setShowSubmitConfirm(false); handleSubmitSession(); }} className="flex-1 px-4 py-2.5 rounded-xl bg-brand-orange-500 text-white font-bold hover:bg-brand-orange-600 transition-colors shadow-sm">
                 Submit
               </button>
             </div>
@@ -1221,25 +1300,25 @@ export default function PracticePage() {
     });
 
     return (
-      <div className="p-4 lg:p-8 max-w-4xl mx-auto">
+      <div className="p-4 lg:p-8 pt-14 lg:pt-8 max-w-4xl mx-auto">
         <div className="mb-8">
-          <button onClick={() => setStep('subjects')} className="text-sm text-neutral-500 hover:text-neutral-700 mb-2 inline-flex items-center gap-1">
+          <button onClick={() => setStep('config')} className="text-sm text-neutral-500 hover:text-neutral-700 mb-2 inline-flex items-center gap-1">
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-            Back to subjects
+            Back to setup
           </button>
-          <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 mb-2">Filter questions</h1>
+          <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 mb-2">Advanced filters</h1>
           <p className="text-neutral-600">Optionally narrow down which questions you practice.</p>
         </div>
 
         {/* Banner */}
-        <div className="bg-gradient-to-br from-neutral-900 to-neutral-800 rounded-2xl p-4 lg:p-6 text-white mb-8">
+        <div className="bg-gradient-to-br from-brand-teal-800 to-brand-teal-700 rounded-2xl p-4 lg:p-6 text-white mb-8">
           <div className="flex items-center gap-4 lg:gap-6">
             <div className="w-12 h-12 bg-white/10 rounded-xl flex items-center justify-center shrink-0">
               <ExamIconMedium iconUrl={currentExam?.icon_url} />
             </div>
             <div className="flex-1">
               <h2 className="text-xl font-bold text-white">{currentExam?.name || config.examType}</h2>
-              <p className="text-neutral-400">{config.subjects.length} subject{config.subjects.length !== 1 ? 's' : ''} selected</p>
+              <p className="text-brand-gold-200">{config.subjects.length} subject{config.subjects.length !== 1 ? 's' : ''} selected</p>
             </div>
           </div>
         </div>
@@ -1408,12 +1487,12 @@ export default function PracticePage() {
 
         {/* Action Buttons */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4 mt-8">
-          <button onClick={() => setStep('subjects')} className="w-full sm:w-auto px-6 py-3 border-2 border-neutral-200 rounded-full font-medium text-neutral-700 hover:bg-neutral-50 transition-all text-center">
+          <button onClick={() => setStep('config')} className="w-full sm:w-auto px-6 py-3 border-2 border-neutral-200 rounded-full font-medium text-neutral-700 hover:bg-neutral-50 transition-all text-center">
             Back
           </button>
           <button
             onClick={() => setStep('config')}
-            className="w-full sm:w-auto px-8 py-3 bg-neutral-900 text-white font-semibold rounded-full hover:bg-neutral-800 transition-all"
+            className="w-full sm:w-auto px-8 py-3 bg-brand-orange-500 text-white font-bold rounded-full hover:bg-brand-orange-600 transition-all shadow-md active:scale-[0.98]"
           >
             Continue
           </button>
@@ -1424,26 +1503,73 @@ export default function PracticePage() {
 
   if (step === 'config') {
     const hasFilters = (() => { try { return JSON.parse(currentExam?.filters || '[]').length > 0; } catch { return false; } })();
+    const activeFilterCount = Object.values(config.filterValues).filter(v => Array.isArray(v) ? v.length > 0 : !!v).length;
+    const freeRemaining = usageStatus?.remaining ?? FREE_QUESTION_LIMIT;
+    const limitReached = !isActivated && freeRemaining <= 0;
+    const effectiveCount = isActivated ? config.questionCount : Math.min(config.questionCount, freeRemaining);
     return (
-      <div className="p-4 lg:p-8 max-w-4xl mx-auto">
+      <div className="p-4 lg:p-8 pt-14 lg:pt-8 max-w-4xl mx-auto">
         <div className="mb-8">
-          <button onClick={() => setStep(hasFilters ? 'filters' : 'subjects')} className="text-sm text-neutral-500 hover:text-neutral-700 mb-2 inline-flex items-center gap-1">
+          <button onClick={() => setStep('subjects')} className="text-sm text-neutral-500 hover:text-neutral-700 mb-2 inline-flex items-center gap-1">
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
-            Back to {hasFilters ? 'filters' : 'subjects'}
+            Back to subjects
           </button>
-          <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 mb-2">Build your {currentExam?.name || config.examType} practice exam</h1>
-          <p className="text-neutral-600">Set your preferred question count and duration.</p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0">
+              <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 mb-2 break-words">Build your {currentExam?.name || config.examType} practice exam</h1>
+              <p className="text-neutral-600">Set your preferred question count and duration.</p>
+            </div>
+            {hasFilters && (
+              <button
+                onClick={handleOpenFilters}
+                className="shrink-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full border-2 border-neutral-200 text-sm font-medium text-neutral-700 hover:border-neutral-300 hover:bg-neutral-50 transition-all"
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
+                </svg>
+                Advanced filters
+                {activeFilterCount > 0 && (
+                  <span className="ml-0.5 w-5 h-5 rounded-full bg-primary-500 text-neutral-900 text-xs font-bold flex items-center justify-center">{activeFilterCount}</span>
+                )}
+              </button>
+            )}
+          </div>
         </div>
 
+        {/* Free trial clarity */}
+        {!isActivated && !limitReached && (
+          <div className="rounded-2xl border-2 border-amber-300 bg-amber-50 p-4 lg:p-5 mb-8">
+            <div className="flex items-start gap-3">
+              <svg className="w-5 h-5 text-amber-600 mt-0.5 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <div className="min-w-0">
+                <p className="font-semibold text-amber-900">
+                  Free trial — you&apos;ll answer up to {freeRemaining} question{freeRemaining !== 1 ? 's' : ''} this session
+                </p>
+                <p className="text-sm text-amber-800 mt-0.5">
+                  Activate for {formatPrice()} to unlock unlimited questions and every subject.
+                </p>
+                <button
+                  onClick={() => setShowActivationModal(true)}
+                  className="mt-2 text-sm font-semibold text-amber-900 underline underline-offset-2 hover:text-amber-700"
+                >
+                  See activation options
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Banner */}
-        <div className="bg-gradient-to-br from-neutral-900 to-neutral-800 rounded-2xl p-4 lg:p-6 text-white mb-8">
-          <div className="flex items-center gap-4 lg:gap-6">
+        <div className="bg-gradient-to-br from-brand-teal-800 to-brand-teal-700 rounded-2xl p-4 lg:p-6 text-white mb-8">
+          <div className="flex items-center gap-4 lg:gap-6 min-w-0">
             <div className="w-12 h-12 bg-white/10 rounded-xl flex items-center justify-center shrink-0">
               <ExamIconMedium iconUrl={currentExam?.icon_url} />
             </div>
-            <div className="flex-1">
-              <h2 className="text-xl font-bold">{currentExam?.name || config.examType}</h2>
-              <p className="text-neutral-400">{config.subjects.length} subject{config.subjects.length !== 1 ? 's' : ''} selected</p>
+            <div className="flex-1 min-w-0">
+              <h2 className="text-xl font-bold break-words">{currentExam?.name || config.examType}</h2>
+              <p className="text-brand-gold-200 break-words">{config.subjects.length} subject{config.subjects.length !== 1 ? 's' : ''} selected</p>
               {(() => {
                 const activeFilters = Object.entries(config.filterValues).filter(([, v]) => v && (Array.isArray(v) ? v.length > 0 : true));
                 if (activeFilters.length === 0) return null;
@@ -1459,9 +1585,12 @@ export default function PracticePage() {
                 );
               })()}
             </div>
-            <div className="text-right">
-              <p className="text-sm text-neutral-400">Questions</p>
-              <p className="text-2xl font-bold">{config.questionCount}</p>
+            <div className="text-right shrink-0">
+              <p className="text-sm text-brand-gold-200">Questions</p>
+              <p className="text-2xl font-bold">{effectiveCount}</p>
+              {!isActivated && config.questionCount > freeRemaining && (
+                <p className="text-xs text-amber-400 mt-0.5">free trial cap</p>
+              )}
             </div>
           </div>
         </div>
@@ -1471,13 +1600,37 @@ export default function PracticePage() {
           <h3 className="text-lg font-semibold text-neutral-900 mb-1">Question Count</h3>
           <p className="text-sm text-neutral-500 mb-4">How many questions do you want to practice?</p>
           <div className="flex items-center gap-3 lg:gap-4 flex-wrap">
-            {[10, 20, 30, 40, 50].map((count) => (
-              <button key={count} onClick={() => setConfig({ ...config, questionCount: count })}
-                className={`w-14 h-14 lg:w-16 lg:h-16 rounded-xl text-lg font-bold transition-all ${
-                  config.questionCount === count ? 'bg-primary-500 text-neutral-900' : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
-                }`}>{count}</button>
-            ))}
+            {[10, 20, 30, 40, 50].map((count) => {
+              const locked = !isActivated && count > freeRemaining;
+              return (
+                <button
+                  key={count}
+                  onClick={() => !locked && setConfig({ ...config, questionCount: count })}
+                  disabled={locked}
+                  title={locked ? 'Activate for unlimited questions' : undefined}
+                  className={`relative w-14 h-14 lg:w-16 lg:h-16 rounded-xl text-lg font-bold transition-all ${
+                    config.questionCount === count && !locked
+                      ? 'bg-primary-500 text-neutral-900'
+                      : locked
+                        ? 'bg-neutral-100 text-neutral-300 cursor-not-allowed'
+                        : 'bg-neutral-100 text-neutral-700 hover:bg-neutral-200'
+                  }`}
+                >
+                  {count}
+                  {locked && (
+                    <svg className="w-3.5 h-3.5 absolute top-1 right-1 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                    </svg>
+                  )}
+                </button>
+              );
+            })}
           </div>
+          {!isActivated && (
+            <p className="text-xs text-neutral-500 mt-3">
+              Free trial: up to {FREE_QUESTION_LIMIT} questions per session. Activate for {formatPrice()} to lift the limit.
+            </p>
+          )}
         </div>
 
         {/* Duration */}
@@ -1565,17 +1718,41 @@ export default function PracticePage() {
 
         {/* Action Buttons */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
-          <button onClick={() => setStep(hasFilters ? 'filters' : 'subjects')} className="w-full sm:w-auto px-6 py-3 border-2 border-neutral-200 rounded-full font-medium text-neutral-700 hover:bg-neutral-50 transition-all text-center">
+          <button onClick={() => setStep('subjects')} className="w-full sm:w-auto px-6 py-3 border-2 border-neutral-200 rounded-full font-medium text-neutral-700 hover:bg-neutral-50 transition-all text-center">
             Back
           </button>
-          <button
-            onClick={() => handleStartSession(config.mode)}
-            disabled={sessionLoading || (!isActivated && (usageStatus?.remaining ?? 5) <= 0)}
-            className="w-full sm:w-auto px-6 lg:px-8 py-3 bg-primary-500 text-neutral-900 rounded-full font-semibold hover:bg-primary-400 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
-          >
-            {sessionLoading ? 'Starting...' : !isActivated && (usageStatus?.remaining ?? 5) <= 0 ? 'Limit Reached' : config.mode === 'exam' ? 'Start Exam' : 'Start Studying'}
-          </button>
+          <div className="w-full sm:w-auto flex flex-col items-center gap-2">
+            <button
+              onClick={() => (limitReached ? setShowActivationModal(true) : handleStartSession(config.mode))}
+              disabled={sessionLoading}
+              className="w-full sm:w-auto px-6 lg:px-8 py-3 bg-brand-orange-500 text-white rounded-full font-bold hover:bg-brand-orange-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all text-center shadow-md active:scale-[0.98]"
+            >
+              {sessionLoading
+                ? 'Starting...'
+                : limitReached
+                  ? 'Activate to Continue'
+                  : config.mode === 'exam' ? 'Start Exam' : 'Start Studying'}
+            </button>
+            {limitReached && (
+              <Link
+                href="/dashboard/activate"
+                className="text-sm font-medium text-neutral-600 underline underline-offset-4 hover:text-neutral-900 transition-colors text-center"
+              >
+                Free limit reached &mdash; view plans &amp; activate
+              </Link>
+            )}
+          </div>
         </div>
+
+        <ActivationModal
+          open={showActivationModal}
+          onClose={() => setShowActivationModal(false)}
+          title="Question Limit Reached"
+          subtitle={`You've used all ${usageStatus?.limit || FREE_QUESTION_LIMIT} free questions. Activate your account to continue practicing.`}
+          showLimit={usageStatus?.limit}
+          showUsed={usageStatus?.total_used}
+          onActivated={() => fetchUsageStatus()}
+        />
       </div>
     );
   }
@@ -1585,28 +1762,28 @@ export default function PracticePage() {
     const selectedCount = config.subjects.length;
 
     return (
-      <div className="p-4 lg:p-8 max-w-5xl mx-auto">
+      <div className="p-4 lg:p-8 pt-14 lg:pt-8 max-w-5xl mx-auto">
         <div className="mb-8">
           <button onClick={() => setStep('type')} className="text-sm text-neutral-500 hover:text-neutral-700 mb-2 inline-flex items-center gap-1">
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
             Back to exam types
           </button>
-          <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 mb-2">Build your {currentExam?.name || config.examType} practice exam</h1>
+          <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 mb-2 break-words">Build your {currentExam?.name || config.examType} practice exam</h1>
           <p className="text-neutral-600">Select subjects to practice.</p>
         </div>
 
         {/* Banner */}
-        <div className="bg-gradient-to-br from-neutral-900 to-neutral-800 rounded-2xl p-4 lg:p-6 text-white mb-8">
-          <div className="flex items-center gap-4 lg:gap-6">
+        <div className="bg-gradient-to-br from-brand-teal-800 to-brand-teal-700 rounded-2xl p-4 lg:p-6 text-white mb-8">
+          <div className="flex items-center gap-4 lg:gap-6 min-w-0">
             <div className="w-12 h-12 bg-white/10 rounded-xl flex items-center justify-center shrink-0">
               <ExamIconMedium iconUrl={currentExam?.icon_url} />
             </div>
-            <div className="flex-1">
-              <h2 className="text-xl font-bold">{currentExam?.name || config.examType}</h2>
-              <p className="text-neutral-400">Continues in the app &middot; Offline practice and full analysis</p>
+            <div className="flex-1 min-w-0">
+              <h2 className="text-xl font-bold break-words">{currentExam?.name || config.examType}</h2>
+              <p className="text-brand-gold-200 break-words">Continues in the app &middot; Offline practice and full analysis</p>
             </div>
-            <div className="text-right">
-              <p className="text-sm text-neutral-400">Selected</p>
+            <div className="text-right shrink-0">
+              <p className="text-sm text-brand-gold-200">Selected</p>
               <p className="text-2xl font-bold">{selectedCount}</p>
             </div>
           </div>
@@ -1630,24 +1807,24 @@ export default function PracticePage() {
 
         {/* Subject Grid */}
         <div className="mb-8">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-neutral-900">
+          <div className="flex items-center justify-between gap-3 flex-wrap mb-4">
+            <h2 className="text-lg font-semibold text-neutral-900 min-w-0 break-words">
               What do you want to practise?
             </h2>
-            <span className="text-sm text-neutral-500">
+            <span className="text-sm text-neutral-500 shrink-0">
               {selectedCount} selected
               {maxSubjects > 0 && ` / ${maxSubjects} max`}
             </span>
           </div>
 
           {subjectsLoading ? (
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               {Array.from({ length: 8 }).map((_, i) => (
                 <SubjectCardSkeleton key={i} />
               ))}
             </div>
           ) : (
-            <div className="grid grid-cols-4 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
               {filteredSubjects.map((subject) => {
                 const isSelected = config.subjects.includes(subject.id);
                 const isMaxed = !isSelected && maxSubjects > 0 && selectedCount >= maxSubjects;
@@ -1662,10 +1839,10 @@ export default function PracticePage() {
                         : 'border-neutral-200 bg-white hover:border-neutral-300'
                     }`}
                   >
-                    <div className="flex items-center justify-between mb-1">
-                      <h3 className="font-medium text-sm text-neutral-900">{subject.name}</h3>
+                    <div className="flex items-start justify-between gap-2 mb-1">
+                      <h3 className="font-medium text-sm text-neutral-900 min-w-0 break-words">{subject.name}</h3>
                       {isSelected && (
-                        <div className="w-5 h-5 bg-primary-500 rounded-full flex items-center justify-center">
+                        <div className="w-5 h-5 bg-primary-500 rounded-full flex items-center justify-center shrink-0">
                           <svg className="w-3 h-3 text-white" fill="currentColor" viewBox="0 0 20 20">
                             <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
                           </svg>
@@ -1673,7 +1850,7 @@ export default function PracticePage() {
                       )}
                     </div>
                     {subject.description && (
-                      <p className="text-xs text-neutral-500">{subject.description}</p>
+                      <p className="text-xs text-neutral-500 break-words">{subject.description}</p>
                     )}
                   </button>
                 );
@@ -1684,8 +1861,8 @@ export default function PracticePage() {
 
         {/* Summary + Continue */}
         <div className="bg-white rounded-2xl p-4 lg:p-6 shadow-sm flex flex-col sm:flex-row items-center justify-between gap-4">
-          <div className="text-center sm:text-left">
-            <p className="text-neutral-600">
+          <div className="text-center sm:text-left min-w-0">
+            <p className="text-neutral-600 break-words">
               <span className="font-semibold text-neutral-900">{currentExam?.name || config.examType}</span>
               {' • '}
               <span className="font-semibold text-neutral-900">{selectedCount}</span> subjects selected
@@ -1699,7 +1876,7 @@ export default function PracticePage() {
           <button
             onClick={handleProceedFromSubjects}
             disabled={minSubjects > 0 && selectedCount < minSubjects}
-            className="w-full sm:w-auto px-8 py-3 bg-neutral-900 text-white font-semibold rounded-full hover:bg-neutral-800 disabled:opacity-50 disabled:cursor-not-allowed transition-all"
+            className="w-full sm:w-auto px-8 py-3 bg-brand-orange-500 text-white font-bold rounded-full hover:bg-brand-orange-600 disabled:opacity-50 disabled:cursor-not-allowed transition-all shadow-md active:scale-[0.98]"
           >
             Continue
           </button>
@@ -1710,11 +1887,34 @@ export default function PracticePage() {
 
   // ─── Exam Type Selection (Step 1) ─────────────────────────────────────
   return (
-    <div className="p-4 lg:p-8">
+    <div className="p-4 lg:p-8 pt-14 lg:pt-8">
       <div className="mb-8">
         <h1 className="text-2xl lg:text-3xl font-bold text-neutral-900 mb-2">Practice</h1>
         <p className="text-neutral-600">Choose your exam type and start practicing</p>
       </div>
+
+      {/* Quick Start */}
+      {!examsLoading && exams.some(e => (e.question_count ?? 0) > 0) && (
+        <button
+          onClick={handleQuickStart}
+          disabled={quickStarting || sessionLoading}
+          className="w-full mb-6 p-5 lg:p-6 rounded-2xl bg-brand-teal-800 text-white text-left flex items-center justify-between gap-4 hover:bg-brand-teal-700 transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+        >
+          <div className="min-w-0">
+            <p className="text-lg font-bold">Quick Start</p>
+            <p className="text-sm text-neutral-400 mt-0.5">
+              Jump straight into a study session — we&apos;ll pick an exam and use sensible defaults.
+            </p>
+          </div>
+          {quickStarting ? (
+            <span className="w-6 h-6 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
+          ) : (
+            <span className="px-5 py-2.5 bg-brand-orange-500 text-white rounded-full text-sm font-bold shrink-0">
+              Start now
+            </span>
+          )}
+        </button>
+      )}
 
       {/* In-progress sessions */}
       {inProgressSessions.length > 0 && (
@@ -1734,7 +1934,7 @@ export default function PracticePage() {
                   <span className="font-medium text-neutral-900">{getExamName(s.exam_type)}</span>
                   <span className="text-sm text-neutral-500 ml-2">{s.mode} &middot; {s.question_count} questions</span>
                 </div>
-                <span className="px-4 py-1.5 bg-primary-500 text-neutral-900 rounded-full text-sm font-semibold hover:bg-primary-400 transition-colors">
+                <span className="px-4 py-1.5 bg-brand-orange-500 text-white rounded-full text-sm font-semibold hover:bg-brand-orange-600 transition-colors">
                   Resume
                 </span>
               </div>
@@ -1758,7 +1958,7 @@ export default function PracticePage() {
               disabled={!hasQuestions}
               className={`p-5 lg:p-6 rounded-2xl border-2 text-left transition-all bg-white ${hasQuestions ? 'hover:border-neutral-300 hover:shadow-md cursor-pointer' : 'opacity-50 cursor-not-allowed border-neutral-100'}`}
             >
-              <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3 ${hasQuestions ? 'bg-primary-500' : 'bg-neutral-300'}`}>
+              <div className={`w-10 h-10 rounded-xl flex items-center justify-center mb-3 ${hasQuestions ? 'bg-brand-teal-700' : 'bg-neutral-300'}`}>
                 <ExamIconSmall iconUrl={exam.icon_url} />
               </div>
               <h3 className="font-semibold text-neutral-900 text-lg">{exam.name}</h3>

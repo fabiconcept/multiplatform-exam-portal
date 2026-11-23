@@ -7,6 +7,7 @@ import Link from 'next/link';
 import toast from 'react-hot-toast';
 import { StreakCalendar } from '@/components/dashboard/StreakCalendar';
 import { ActivationModal } from '@/components/dashboard/ActivationModal';
+import { FREE_QUESTION_LIMIT } from '@/lib/constants';
 
 function ExamIcon({ iconUrl, name, size = 'md' }: { iconUrl?: string; name: string; size?: 'sm' | 'md' | 'lg' }) {
   const [imgError, setImgError] = useState(false);
@@ -168,10 +169,10 @@ export default function DashboardPage() {
                 <h3 className="font-semibold text-warning-900">
                   {usageStatus && usageStatus.remaining > 0
                     ? `${usageStatus.remaining} of ${usageStatus.limit} free questions remaining`
-                    : 'Start with 5 free questions'}
+                    : `Start with ${FREE_QUESTION_LIMIT} free questions`}
                 </h3>
                 <p className="text-sm text-warning-700">
-                  Activate your account for unlimited practice questions and full features.
+                  Activate for unlimited practice questions and full features.
                 </p>
               </div>
             </div>
@@ -182,12 +183,12 @@ export default function DashboardPage() {
               Activate Account
             </button>
           </div>
-          {usageStatus && (
+          {usageStatus && usageStatus.limit > 0 && (
             <>
               <div className="mt-4 h-2 bg-warning-200 rounded-full overflow-hidden">
                 <div
                   className="h-full bg-warning-500 rounded-full transition-all"
-                  style={{ width: `${(usageStatus.total_used / usageStatus.limit) * 100}%` }}
+                  style={{ width: `${Math.min(100, (usageStatus.total_used / usageStatus.limit) * 100)}%` }}
                 />
               </div>
               <div className="flex justify-between mt-1">

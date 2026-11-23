@@ -254,13 +254,23 @@ export type ExamSession = {
 export type SessionQuestion = {
   id: string;
   question_text: string;
-  option_a: string;
-  option_b: string;
-  option_c: string;
-  option_d: string;
+  options: string[];
   subject_name: string | null;
   topic_name: string | null;
   difficulty: string;
+  user_answer: string | null;
+  is_correct: boolean | null;
+};
+
+export type ResultQuestion = {
+  id: string;
+  question_text: string;
+  options: string[];
+  subject_name: string | null;
+  topic_name: string | null;
+  difficulty: string;
+  correct_answer: string;
+  explanation: string | null;
   user_answer: string | null;
   is_correct: boolean | null;
 };
@@ -272,6 +282,7 @@ export type SessionResult = {
   score: number;
   by_subject: { subject_name: string; correct: number; total: number; percentage: number }[];
   by_difficulty: { difficulty: string; correct: number; total: number; percentage: number }[];
+  questions?: ResultQuestion[];
 };
 
 export type UserStats = {
