@@ -9,6 +9,9 @@ import type {
   ExamSession,
   LoginBody,
   MessageResponse,
+  OfflinePack,
+  OfflinePackBody,
+  OfflineSyncBody,
   PaymentInit,
   PaymentStatus,
   PaymentVerify,
@@ -274,6 +277,18 @@ export class ApiClient {
       ),
 
     stats: () => this.request<UserStats>('/auth/stats'),
+  };
+
+  // ── Offline exams (desktop) ───────────────────────────────────────────────
+
+  offline = {
+    /** Downloads questions (with correct answers) for taking an exam offline. */
+    downloadPack: (body: OfflinePackBody) =>
+      this.request<OfflinePack>('/auth/offline-packs', { method: 'POST', body }),
+
+    /** Syncs an exam that was started/completed locally back to the server. */
+    syncSession: (body: OfflineSyncBody) =>
+      this.request<SessionResult>('/auth/offline-sessions', { method: 'POST', body }),
   };
 
   // ── Bookmarks ─────────────────────────────────────────────────────────────

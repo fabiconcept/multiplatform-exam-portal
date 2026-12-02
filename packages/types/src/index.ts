@@ -225,6 +225,127 @@ export type SubmitAnswerResult = {
   correct_answer: string;
 };
 
+// ─── Offline packs / offline session sync (desktop offline exams) ────────────
+
+export type OfflinePackQuestion = {
+  id: string;
+  question_text: string;
+  options: string[];
+  subject_name: string | null;
+  topic_name: string | null;
+  difficulty: string;
+  correct_answer: string;
+  explanation: string | null;
+};
+
+export type OfflinePack = {
+  pack_id: string;
+  exam_type: string;
+  mode: string;
+  subjects: string[];
+  question_count: number;
+  duration_minutes: number;
+  filter_values?: Record<string, unknown> | null;
+  /** Unix seconds (UTC) when the pack was generated. */
+  created_at: number;
+  questions: OfflinePackQuestion[];
+};
+
+export type OfflinePackBody = {
+  exam_type: string;
+  mode?: string;
+  subjects?: string[];
+  question_count?: number;
+  duration_minutes?: number;
+  filter_values?: Record<string, unknown>;
+};
+
+export type OfflineSyncAnswer = {
+  question_id: string;
+  selected_answer: string;
+  time_spent_seconds?: number;
+};
+
+export type OfflineSyncBody = {
+  /** Client-generated session id (≤64 chars, `[A-Za-z0-9_-]`). */
+  session_id: string;
+  exam_type: string;
+  mode?: string;
+  subjects?: string[];
+  question_count?: number;
+  duration_minutes?: number;
+  filter_values?: Record<string, unknown>;
+  question_order?: string[];
+  answers: OfflineSyncAnswer[];
+  /** Unix seconds (UTC) when the exam started / completed locally. */
+  started_at: number;
+  completed_at?: number;
+  time_spent_seconds?: number;
+};
+
+/** A question as cached on the client. Correct answers are only present for
+ *  packs downloaded from `POST /auth/offline-packs`. */
+export type OfflineExamQuestion = {
+  id: string;
+  question_text: string;
+  options: string[];
+  subject_name: string | null;
+  topic_name: string | null;
+  difficulty: string;
+  correct_answer?: string | null;
+  explanation?: string | null;
+};
+
+/** Locally graded result shown before (or without) syncing to the server. */
+export type OfflineLocalResult = {
+  total_correct: number;
+  total_answered: number;
+  score: number;
+  by_subject: { subject_name: string; correct: number; total: number; percentage: number }[];
+  by_difficulty: { difficulty: string; correct: number; total: number; percentage: number }[];
+  questions: ResultQuestion[];
+};
+
+/** A local exam record: in-progress or completed offline, not yet (or never)
+ *  synced to the server. `id` doubles as the server session id on sync. */
+export type OfflineRecord = {
+  id: string;
+  /** 'pack' = started from an offline pack (correct answers known locally);
+   *  'server' = loaded from the API and continued offline. */
+  source: 'pack' | 'server';
+  status: 'in_progress' | 'completed';
+  exam_type: string;
+  mode: string;
+  subjects: string[];
+  question_count: number;
+  duration_minutes: number;
+  filter_values?: Record<string, unknown> | null;
+  pack_id?: string;
+  /** Unix seconds (UTC). */
+  started_at: number;
+  completed_at?: number;
+  time_spent_seconds?: number;
+  /** Remaining seconds at the last save (resume support). */
+  time_left_seconds?: number;
+  question_order: string[];
+  answers: Record<string, { selected: string; time_spent_seconds?: number }>;
+  questions: OfflineExamQuestion[];
+  local_result?: OfflineLocalResult;
+};
+
+/** Cached exam catalog so Exams/ExamSetup keep working offline. */
+export type OfflineCatalog = {
+  exams: Exam[];
+  subjects: Record<string, Subject[]>;
+  updated_at: number;
+};
+
+export type OfflineStoreState = {
+  packs: OfflinePack[];
+  records: OfflineRecord[];
+  catalog: OfflineCatalog | null;
+};
+
 export type UserStats = {
   total_answered: number;
   total_correct: number;

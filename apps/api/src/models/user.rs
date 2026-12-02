@@ -618,3 +618,77 @@ pub struct VerifyPaymentResponse {
     pub message: String,
     pub key_code: Option<String>,
 }
+
+// ─── Offline packs / offline session sync (desktop offline exams) ────────────
+
+/// Request body for `POST /auth/offline-packs`: downloads a random set of
+/// questions (including correct answers) so a client can take the exam later
+/// without a network connection.
+#[derive(Debug, Deserialize)]
+pub struct OfflinePackRequest {
+    pub exam_type: String,
+    pub mode: Option<String>,
+    pub subjects: Option<Vec<String>>,
+    pub question_count: Option<i32>,
+    pub duration_minutes: Option<i32>,
+    pub filter_values: Option<serde_json::Value>,
+}
+
+/// A question inside an offline pack — unlike `SessionQuestion` it carries
+/// `correct_answer` + `explanation` so the client can grade locally.
+#[derive(Debug, Serialize)]
+pub struct OfflinePackQuestion {
+    pub id: String,
+    pub question_text: String,
+    pub options: Vec<String>,
+    pub subject_name: Option<String>,
+    pub topic_name: Option<String>,
+    pub difficulty: String,
+    pub correct_answer: String,
+    pub explanation: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OfflinePack {
+    pub pack_id: String,
+    pub exam_type: String,
+    pub mode: String,
+    pub subjects: Vec<String>,
+    pub question_count: i32,
+    pub duration_minutes: i32,
+    pub filter_values: Option<serde_json::Value>,
+    /// Unix seconds (UTC) when the pack was generated.
+    pub created_at: i64,
+    pub questions: Vec<OfflinePackQuestion>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OfflineSyncAnswer {
+    pub question_id: String,
+    pub selected_answer: String,
+    pub time_spent_seconds: Option<i32>,
+}
+
+/// Request body for `POST /auth/offline-sessions`: syncs an exam that was
+/// started and completed on the client without a network connection. The
+/// server re-grades every answer and returns a normal `SessionResult`, so
+/// offline exams appear in history/stats like any other session.
+#[derive(Debug, Deserialize)]
+pub struct OfflineSyncRequest {
+    /// Client-generated session id (uuid v4). Re-submitting the same id is
+    /// idempotent — an already-completed session returns its stored result.
+    pub session_id: String,
+    pub exam_type: String,
+    pub mode: Option<String>,
+    pub subjects: Option<Vec<String>>,
+    pub question_count: Option<i32>,
+    pub duration_minutes: Option<i32>,
+    pub filter_values: Option<serde_json::Value>,
+    /// Question ids in the order they were presented (for review ordering).
+    pub question_order: Option<Vec<String>>,
+    pub answers: Vec<OfflineSyncAnswer>,
+    /// Unix seconds (UTC) when the exam started / completed locally.
+    pub started_at: i64,
+    pub completed_at: Option<i64>,
+    pub time_spent_seconds: Option<i32>,
+}

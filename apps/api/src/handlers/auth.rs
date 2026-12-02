@@ -6,7 +6,7 @@ use chrono::Utc;
 
 use crate::AppState;
 use crate::database::{FromRow, opt_str, opt_bool};
-use crate::models::{RegisterRequest, LoginRequest, AuthResponse, UserResponse, User, Claims, ForgotPasswordRequest, ResetPasswordRequest, PasswordReset, EmailVerification, VerifyEmailRequest, SendVerificationRequest, TrackUsageRequest, UsageStatusResponse, UpdateProfileRequest, UpdatePasswordRequest, UpdateSettingsRequest, UserSettings, ExamWithCounts, SubjectWithCount, Topic, ExamSession, CreateSessionRequest, SessionResponse, SessionQuestion, SubmitAnswerRequest, SubmitAllRequest, SessionResult, ResultQuestion, SubjectResult, DifficultyResult, ExamAnswer, CreateBookmarkRequest, BookmarkedQuestion, UserStats, ActivateRequest, ActivationKey};
+use crate::models::{RegisterRequest, LoginRequest, AuthResponse, UserResponse, User, Claims, ForgotPasswordRequest, ResetPasswordRequest, PasswordReset, EmailVerification, VerifyEmailRequest, SendVerificationRequest, TrackUsageRequest, UsageStatusResponse, UpdateProfileRequest, UpdatePasswordRequest, UpdateSettingsRequest, UserSettings, ExamWithCounts, SubjectWithCount, Topic, ExamSession, CreateSessionRequest, SessionResponse, SessionQuestion, SubmitAnswerRequest, SubmitAllRequest, SessionResult, ResultQuestion, SubjectResult, DifficultyResult, ExamAnswer, CreateBookmarkRequest, BookmarkedQuestion, UserStats, ActivateRequest, ActivationKey, OfflinePackRequest, OfflinePack, OfflinePackQuestion, OfflineSyncRequest};
 use crate::middleware::auth::require_active_user;
 
 fn validate_password(password: &str) -> Result<(), &'static str> {
@@ -1221,161 +1221,15 @@ pub async fn get_exam_session(
             }
             let subject_ids: Vec<String> = serde_json::from_str(&session.subjects).unwrap_or_default();
             let stored_order: Vec<String> = serde_json::from_str(session.question_order.as_deref().unwrap_or("[]")).unwrap_or_default();
-            let filter_vals: serde_json::Value = serde_json::from_str(session.filter_values.as_deref().unwrap_or("{}")).unwrap_or(serde_json::json!({}));
 
-            // Build dynamic WHERE clauses from filter_values
-            let mut extra_where = String::new();
-            let mut filter_binds: Vec<String> = Vec::new();
-
-            // year filter
-            if let Some(year) = filter_vals.get("year").and_then(|v| v.as_str()) {
-                if !year.is_empty() {
-                    extra_where.push_str(" AND q.year = ?");
-                    filter_binds.push(year.to_string());
-                }
-            }
-
-            // year_of_study filter
-            if let Some(yos) = filter_vals.get("year_of_study").and_then(|v| v.as_str()) {
-                if !yos.is_empty() {
-                    extra_where.push_str(" AND q.year_of_study = ?");
-                    filter_binds.push(yos.to_string());
-                }
-            }
-
-            // topic filter (array of topic IDs)
-            if let Some(topics) = filter_vals.get("topic").and_then(|v| v.as_array()) {
-                let topic_ids: Vec<String> = topics.iter().filter_map(|v| v.as_str().map(String::from)).collect();
-                if !topic_ids.is_empty() {
-                    let placeholders: Vec<String> = topic_ids.iter().map(|_| "?".to_string()).collect();
-                    extra_where.push_str(&format!(" AND q.topic_id IN ({})", placeholders.join(",")));
-                    filter_binds.extend(topic_ids);
-                }
-            }
-
-            // difficulty filter
-            if let Some(diff) = filter_vals.get("difficulty").and_then(|v| v.as_str()) {
-                if !diff.is_empty() {
-                    extra_where.push_str(" AND q.difficulty = ?");
-                    filter_binds.push(diff.to_string());
-                }
-            }
-
-            let questions = if session.question_count <= 0 {
-                Vec::new()
-            } else if subject_ids.is_empty() {
-                let query_str = format!(
-                    "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
-                     FROM questions q
-                     LEFT JOIN subjects s ON q.subject_id = s.id
-                     LEFT JOIN topics t ON q.topic_id = t.id
-                     WHERE q.exam_type = ? AND q.is_active = 1{} ORDER BY RANDOM() LIMIT ?",
-                    extra_where
-                );
-                let mut params: Vec<libsql::Value> = Vec::new();
-                params.push(libsql::Value::from(session.exam_type.clone()));
-                for b in &filter_binds {
-                    params.push(libsql::Value::from(b.clone()));
-                }
-                params.push(libsql::Value::from(session.question_count));
-
-                data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default()
-            } else {
-                let mut all_questions = Vec::new();
-                let n = subject_ids.len() as i32;
-                let base = session.question_count / n;
-                let mut remainder = session.question_count % n;
-
-                // Even split with remainder distributed across the first subjects,
-                // each capped at what the query returns (available questions).
-                let mut fetched: Vec<(String, Vec<ExamSessionQuestion>)> = Vec::new();
-                for sid in &subject_ids {
-                    let mut allocation = base;
-                    if remainder > 0 {
-                        allocation += 1;
-                        remainder -= 1;
-                    }
-                    if allocation <= 0 {
-                        fetched.push((sid.clone(), Vec::new()));
-                        continue;
-                    }
-                    let query_str = format!(
-                        "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
-                         FROM questions q
-                         LEFT JOIN subjects s ON q.subject_id = s.id
-                         LEFT JOIN topics t ON q.topic_id = t.id
-                         WHERE q.subject_id = ? AND q.is_active = 1{} ORDER BY RANDOM() LIMIT ?",
-                        extra_where
-                    );
-                    let mut params: Vec<libsql::Value> = Vec::new();
-                    params.push(libsql::Value::from(sid.clone()));
-                    for b in &filter_binds {
-                        params.push(libsql::Value::from(b.clone()));
-                    }
-                    params.push(libsql::Value::from(allocation));
-
-                    let qs = data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
-                    fetched.push((sid.clone(), qs));
-                }
-
-                // Top up from subjects with spare capacity until the requested
-                // total is met (or every subject is exhausted).
-                let mut delivered: usize = fetched.iter().map(|(_, qs)| qs.len()).sum();
-                if delivered < session.question_count as usize {
-                    for (sid, qs) in fetched.iter_mut() {
-                        if delivered >= session.question_count as usize {
-                            break;
-                        }
-                        let count_query = format!(
-                            "SELECT COUNT(*) FROM questions q WHERE q.subject_id = ? AND q.is_active = 1{}",
-                            extra_where
-                        );
-                        let mut cparams: Vec<libsql::Value> = Vec::new();
-                        cparams.push(libsql::Value::from(sid.clone()));
-                        for b in &filter_binds {
-                            cparams.push(libsql::Value::from(b.clone()));
-                        }
-                        let available: i64 = data.db.fetch_scalar::<i64>(&count_query, cparams).await.unwrap_or(0);
-                        let capacity = (available as usize).saturating_sub(qs.len());
-                        if capacity == 0 {
-                            continue;
-                        }
-                        let top_up = capacity.min(session.question_count as usize - delivered);
-                        if top_up == 0 {
-                            continue;
-                        }
-                        // Exclude questions already fetched for this subject
-                        let exclude_ids: Vec<String> = qs.iter().map(|q| format!("'{}'", q.id.replace('\'', "''"))).collect();
-                        let exclude_clause = if exclude_ids.is_empty() {
-                            String::new()
-                        } else {
-                            format!(" AND q.id NOT IN ({})", exclude_ids.join(","))
-                        };
-                        let query_str = format!(
-                            "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
-                             FROM questions q
-                             LEFT JOIN subjects s ON q.subject_id = s.id
-                             LEFT JOIN topics t ON q.topic_id = t.id
-                             WHERE q.subject_id = ? AND q.is_active = 1{}{} ORDER BY RANDOM() LIMIT ?",
-                            extra_where, exclude_clause
-                        );
-                        let mut params: Vec<libsql::Value> = Vec::new();
-                        params.push(libsql::Value::from(sid.clone()));
-                        for b in &filter_binds {
-                            params.push(libsql::Value::from(b.clone()));
-                        }
-                        params.push(libsql::Value::from(top_up as i32));
-                        let extra_qs = data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
-                        delivered += extra_qs.len();
-                        qs.extend(extra_qs);
-                    }
-                }
-
-                for (_, qs) in fetched {
-                    all_questions.extend(qs);
-                }
-                all_questions
-            };
+            let questions = select_session_questions(
+                &data,
+                &session.exam_type,
+                &subject_ids,
+                session.question_count,
+                session.filter_values.as_deref(),
+            )
+            .await;
 
             // Keep the stored question_count in sync with what was actually
             // delivered so results/history/share agree with the in-exam header.
@@ -1478,6 +1332,176 @@ impl FromRow for ExamSessionQuestion {
             difficulty: row.get(7).map_err(|e| e.to_string())?,
         })
     }
+}
+
+/// Picks a random set of questions for a session or offline pack, honouring
+/// subject selection and the session's stored `filter_values`. Shared by
+/// `get_exam_session` and `create_offline_pack`.
+async fn select_session_questions(
+    data: &web::Data<AppState>,
+    exam_type: &str,
+    subject_ids: &[String],
+    question_count: i32,
+    filter_values_json: Option<&str>,
+) -> Vec<ExamSessionQuestion> {
+    if question_count <= 0 {
+        return Vec::new();
+    }
+
+    let filter_vals: serde_json::Value =
+        serde_json::from_str(filter_values_json.unwrap_or("{}")).unwrap_or(serde_json::json!({}));
+
+    // Build dynamic WHERE clauses from filter_values
+    let mut extra_where = String::new();
+    let mut filter_binds: Vec<String> = Vec::new();
+
+    // year filter
+    if let Some(year) = filter_vals.get("year").and_then(|v| v.as_str()) {
+        if !year.is_empty() {
+            extra_where.push_str(" AND q.year = ?");
+            filter_binds.push(year.to_string());
+        }
+    }
+
+    // year_of_study filter
+    if let Some(yos) = filter_vals.get("year_of_study").and_then(|v| v.as_str()) {
+        if !yos.is_empty() {
+            extra_where.push_str(" AND q.year_of_study = ?");
+            filter_binds.push(yos.to_string());
+        }
+    }
+
+    // topic filter (array of topic IDs)
+    if let Some(topics) = filter_vals.get("topic").and_then(|v| v.as_array()) {
+        let topic_ids: Vec<String> = topics.iter().filter_map(|v| v.as_str().map(String::from)).collect();
+        if !topic_ids.is_empty() {
+            let placeholders: Vec<String> = topic_ids.iter().map(|_| "?".to_string()).collect();
+            extra_where.push_str(&format!(" AND q.topic_id IN ({})", placeholders.join(",")));
+            filter_binds.extend(topic_ids);
+        }
+    }
+
+    // difficulty filter
+    if let Some(diff) = filter_vals.get("difficulty").and_then(|v| v.as_str()) {
+        if !diff.is_empty() {
+            extra_where.push_str(" AND q.difficulty = ?");
+            filter_binds.push(diff.to_string());
+        }
+    }
+
+    if subject_ids.is_empty() {
+        let query_str = format!(
+            "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
+             FROM questions q
+             LEFT JOIN subjects s ON q.subject_id = s.id
+             LEFT JOIN topics t ON q.topic_id = t.id
+             WHERE q.exam_type = ? AND q.is_active = 1{} ORDER BY RANDOM() LIMIT ?",
+            extra_where
+        );
+        let mut params: Vec<libsql::Value> = Vec::new();
+        params.push(libsql::Value::from(exam_type.to_string()));
+        for b in &filter_binds {
+            params.push(libsql::Value::from(b.clone()));
+        }
+        params.push(libsql::Value::from(question_count));
+
+        return data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
+    }
+
+    let mut all_questions = Vec::new();
+    let n = subject_ids.len() as i32;
+    let base = question_count / n;
+    let mut remainder = question_count % n;
+
+    // Even split with remainder distributed across the first subjects,
+    // each capped at what the query returns (available questions).
+    let mut fetched: Vec<(String, Vec<ExamSessionQuestion>)> = Vec::new();
+    for sid in subject_ids {
+        let mut allocation = base;
+        if remainder > 0 {
+            allocation += 1;
+            remainder -= 1;
+        }
+        if allocation <= 0 {
+            fetched.push((sid.clone(), Vec::new()));
+            continue;
+        }
+        let query_str = format!(
+            "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
+             FROM questions q
+             LEFT JOIN subjects s ON q.subject_id = s.id
+             LEFT JOIN topics t ON q.topic_id = t.id
+             WHERE q.subject_id = ? AND q.is_active = 1{} ORDER BY RANDOM() LIMIT ?",
+            extra_where
+        );
+        let mut params: Vec<libsql::Value> = Vec::new();
+        params.push(libsql::Value::from(sid.clone()));
+        for b in &filter_binds {
+            params.push(libsql::Value::from(b.clone()));
+        }
+        params.push(libsql::Value::from(allocation));
+
+        let qs = data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
+        fetched.push((sid.clone(), qs));
+    }
+
+    // Top up from subjects with spare capacity until the requested
+    // total is met (or every subject is exhausted).
+    let mut delivered: usize = fetched.iter().map(|(_, qs)| qs.len()).sum();
+    if delivered < question_count as usize {
+        for (sid, qs) in fetched.iter_mut() {
+            if delivered >= question_count as usize {
+                break;
+            }
+            let count_query = format!(
+                "SELECT COUNT(*) FROM questions q WHERE q.subject_id = ? AND q.is_active = 1{}",
+                extra_where
+            );
+            let mut cparams: Vec<libsql::Value> = Vec::new();
+            cparams.push(libsql::Value::from(sid.clone()));
+            for b in &filter_binds {
+                cparams.push(libsql::Value::from(b.clone()));
+            }
+            let available: i64 = data.db.fetch_scalar::<i64>(&count_query, cparams).await.unwrap_or(0);
+            let capacity = (available as usize).saturating_sub(qs.len());
+            if capacity == 0 {
+                continue;
+            }
+            let top_up = capacity.min(question_count as usize - delivered);
+            if top_up == 0 {
+                continue;
+            }
+            // Exclude questions already fetched for this subject
+            let exclude_ids: Vec<String> = qs.iter().map(|q| format!("'{}'", q.id.replace('\'', "''"))).collect();
+            let exclude_clause = if exclude_ids.is_empty() {
+                String::new()
+            } else {
+                format!(" AND q.id NOT IN ({})", exclude_ids.join(","))
+            };
+            let query_str = format!(
+                "SELECT q.id, q.question_text, q.options, q.explanation, q.correct_answer, s.name as subject_name, t.name as topic_name, q.difficulty
+                 FROM questions q
+                 LEFT JOIN subjects s ON q.subject_id = s.id
+                 LEFT JOIN topics t ON q.topic_id = t.id
+                 WHERE q.subject_id = ? AND q.is_active = 1{}{} ORDER BY RANDOM() LIMIT ?",
+                extra_where, exclude_clause
+            );
+            let mut params: Vec<libsql::Value> = Vec::new();
+            params.push(libsql::Value::from(sid.clone()));
+            for b in &filter_binds {
+                params.push(libsql::Value::from(b.clone()));
+            }
+            params.push(libsql::Value::from(top_up as i32));
+            let extra_qs = data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
+            delivered += extra_qs.len();
+            qs.extend(extra_qs);
+        }
+    }
+
+    for (_, qs) in fetched {
+        all_questions.extend(qs);
+    }
+    all_questions
 }
 
 pub async fn submit_answer(
@@ -1888,6 +1912,450 @@ pub async fn abandon_session(
         }
         Err(e) => {
             log::error!("Abandon session error: {}", e);
+            HttpResponse::InternalServerError().json(serde_json::json!({"error": "Internal server error"}))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Offline packs & offline session sync (desktop offline exams)
+// ---------------------------------------------------------------------------
+
+/// Builds a full `SessionResult` (subject/difficulty breakdown + ordered
+/// review questions) from a stored session row.
+async fn build_session_result(data: &web::Data<AppState>, session: ExamSession) -> SessionResult {
+    let by_subject = data.db.fetch_all::<(String, i64, i64)>(
+        "SELECT COALESCE(s.name, 'Unknown') as subject_name,
+                COUNT(*) as total,
+                SUM(CASE WHEN ea.is_correct = 1 THEN 1 ELSE 0 END) as correct
+         FROM exam_answers ea
+         JOIN questions q ON ea.question_id = q.id
+         LEFT JOIN subjects s ON q.subject_id = s.id
+         WHERE ea.session_id = ?
+         GROUP BY s.name",
+        libsql::params![session.id.clone()],
+    )
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|(name, total, correct)| SubjectResult {
+        subject_name: name,
+        correct,
+        total,
+        percentage: if total > 0 { ((correct as f64 / total as f64) * 100.0).round() } else { 0.0 },
+    })
+    .collect();
+
+    let by_difficulty = data.db.fetch_all::<(String, i64, i64)>(
+        "SELECT COALESCE(q.difficulty, 'medium') as difficulty,
+                COUNT(*) as total,
+                SUM(CASE WHEN ea.is_correct = 1 THEN 1 ELSE 0 END) as correct
+         FROM exam_answers ea
+         JOIN questions q ON ea.question_id = q.id
+         WHERE ea.session_id = ?
+         GROUP BY q.difficulty",
+        libsql::params![session.id.clone()],
+    )
+    .await
+    .unwrap_or_default()
+    .into_iter()
+    .map(|(diff, total, correct)| DifficultyResult {
+        difficulty: diff,
+        correct,
+        total,
+        percentage: if total > 0 { ((correct as f64 / total as f64) * 100.0).round() } else { 0.0 },
+    })
+    .collect();
+
+    let review_questions =
+        fetch_result_questions(data, &session.id, session.question_order.as_deref()).await;
+
+    SessionResult {
+        total_correct: session.total_correct.unwrap_or(0),
+        total_answered: session.total_answered.unwrap_or(0),
+        score: session.score.unwrap_or(0.0),
+        by_subject,
+        by_difficulty,
+        questions: review_questions,
+        session,
+    }
+}
+
+fn offline_ts_to_naive(ts: i64) -> Option<chrono::NaiveDateTime> {
+    chrono::DateTime::from_timestamp(ts, 0).map(|dt| dt.naive_utc())
+}
+
+/// `POST /auth/offline-packs` — downloads a random set of questions (with
+/// correct answers + explanations) so a client can take the exam later
+/// without a network connection. Free users are capped by (and burn) the
+/// same lifetime quota as `track_usage`.
+pub async fn create_offline_pack(
+    req: HttpRequest,
+    data: web::Data<AppState>,
+    body: web::Json<OfflinePackRequest>,
+) -> HttpResponse {
+    let user_id = match get_user_id(&req, &data.config.jwt_secret) {
+        Some(id) => id,
+        None => return HttpResponse::Unauthorized().json(serde_json::json!({"error": "Unauthorized"})),
+    };
+
+    if require_active_user(&data.db, &user_id).await.is_err() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Account deactivated",
+            "message": "Your account has been deactivated."
+        }));
+    }
+
+    let mode = body.mode.as_deref().unwrap_or("exam").to_string();
+    let subjects: Vec<String> = body.subjects.clone().unwrap_or_default();
+    let mut question_count = body.question_count.unwrap_or(30).max(1).min(200);
+    let duration_minutes = body.duration_minutes.unwrap_or(60).max(1).min(480);
+    let filter_values_json = body.filter_values.as_ref().map(|v| v.to_string());
+
+    // Free users: cap to the remaining lifetime quota (same rule as
+    // create_exam_session).
+    let is_active: (i32,) = data.db.fetch_one::<(i32,)>(
+        "SELECT is_active FROM users WHERE id = ?",
+        libsql::params![user_id.clone()],
+    )
+    .await
+    .unwrap_or((0,));
+
+    if is_active.0 == 0 {
+        let used: i64 = data.db.fetch_scalar::<i64>(
+            "SELECT COUNT(*) FROM question_usage WHERE user_id = ?",
+            libsql::params![user_id.clone()],
+        )
+        .await
+        .unwrap_or(0);
+        let remaining = (FREE_QUESTION_LIMIT - used).max(0);
+        if remaining <= 0 {
+            return HttpResponse::Forbidden().json(serde_json::json!({
+                "error": "Question limit reached",
+                "message": "You have used all your free questions. Activate your account to download offline packs."
+            }));
+        }
+        if remaining < question_count as i64 {
+            question_count = remaining as i32;
+        }
+    }
+
+    let questions = select_session_questions(
+        &data,
+        &body.exam_type,
+        &subjects,
+        question_count,
+        filter_values_json.as_deref(),
+    )
+    .await;
+
+    if questions.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "No questions available",
+            "message": "No questions match this configuration."
+        }));
+    }
+
+    // Free users: burn quota when questions leave the server (idempotent per
+    // question — same semantics as track_usage).
+    if is_active.0 == 0 {
+        let now = naive_dt_str(Utc::now().naive_utc());
+        for q in &questions {
+            let usage_id = Uuid::new_v4().to_string();
+            let _ = data.db.execute(
+                "INSERT OR IGNORE INTO question_usage (id, user_id, question_key, exam_type, accessed_at) VALUES (?, ?, ?, ?, ?)",
+                libsql::params![usage_id, user_id.clone(), q.id.clone(), body.exam_type.clone(), now.clone()],
+            ).await;
+        }
+    }
+
+    let pack = OfflinePack {
+        pack_id: Uuid::new_v4().to_string(),
+        exam_type: body.exam_type.clone(),
+        mode,
+        subjects,
+        question_count: questions.len() as i32,
+        duration_minutes,
+        filter_values: body.filter_values.clone(),
+        created_at: Utc::now().timestamp(),
+        questions: questions
+            .into_iter()
+            .map(|q| OfflinePackQuestion {
+                id: q.id,
+                question_text: q.question_text,
+                options: q.options,
+                subject_name: q.subject_name,
+                topic_name: q.topic_name,
+                difficulty: q.difficulty,
+                correct_answer: q.correct_answer,
+                explanation: q.explanation,
+            })
+            .collect(),
+    };
+
+    HttpResponse::Ok().json(pack)
+}
+
+/// `POST /auth/offline-sessions` — syncs an exam that was started and
+/// completed on the client without a network connection. The server
+/// re-grades every answer against the question bank and returns a normal
+/// `SessionResult`, so offline exams land in history/stats like any other
+/// session. Re-submitting an already-completed `session_id` returns the
+/// stored result unchanged (idempotent retry).
+pub async fn sync_offline_session(
+    req: HttpRequest,
+    data: web::Data<AppState>,
+    body: web::Json<OfflineSyncRequest>,
+) -> HttpResponse {
+    let user_id = match get_user_id(&req, &data.config.jwt_secret) {
+        Some(id) => id,
+        None => return HttpResponse::Unauthorized().json(serde_json::json!({"error": "Unauthorized"})),
+    };
+
+    if require_active_user(&data.db, &user_id).await.is_err() {
+        return HttpResponse::Forbidden().json(serde_json::json!({
+            "error": "Account deactivated",
+            "message": "Your account has been deactivated."
+        }));
+    }
+
+    // Validate the client-generated session id (it becomes the primary key).
+    let session_id = body.session_id.trim().to_string();
+    if session_id.is_empty()
+        || session_id.len() > 64
+        || !session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "Invalid session id"}));
+    }
+
+    if body.answers.len() > 300 || body.question_order.as_ref().map(|o| o.len()).unwrap_or(0) > 300 {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "Too many questions"}));
+    }
+
+    // Idempotency: a fully-synced session returns its stored result as-is.
+    let existing = data
+        .db
+        .fetch_optional::<ExamSession>(
+            "SELECT * FROM exam_sessions WHERE id = ?",
+            libsql::params![session_id.clone()],
+        )
+        .await;
+
+    let existing = match existing {
+        Ok(s) => s,
+        Err(e) => {
+            log::error!("Offline sync lookup error: {}", e);
+            return HttpResponse::InternalServerError()
+                .json(serde_json::json!({"error": "Internal server error"}));
+        }
+    };
+
+    if let Some(s) = existing {
+        if s.user_id != user_id {
+            return HttpResponse::Conflict()
+                .json(serde_json::json!({"error": "Session id already in use"}));
+        }
+        if s.status == "completed" {
+            return HttpResponse::Ok().json(build_session_result(&data, s).await);
+        }
+        // Same user, not yet fully synced — fall through and grade it.
+    }
+
+    // Validate every referenced question: exists, active, belongs to exam.
+    let mut validate_ids: Vec<String> = body.answers.iter().map(|a| a.question_id.clone()).collect();
+    validate_ids.extend(body.question_order.iter().flatten().cloned());
+    validate_ids.sort();
+    validate_ids.dedup();
+
+    if validate_ids.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "No questions to sync"}));
+    }
+
+    let placeholders = vec!["?"; validate_ids.len()].join(",");
+    let sql = format!(
+        "SELECT id, exam_type, correct_answer FROM questions WHERE id IN ({}) AND is_active = 1",
+        placeholders
+    );
+    let mut params: Vec<libsql::Value> = Vec::new();
+    for id in &validate_ids {
+        params.push(libsql::Value::from(id.clone()));
+    }
+
+    let rows = match data.db.fetch_all::<(String, String, String)>(&sql, params).await {
+        Ok(r) => r,
+        Err(e) => {
+            log::error!("Offline sync question lookup error: {}", e);
+            return HttpResponse::InternalServerError()
+                .json(serde_json::json!({"error": "Internal server error"}));
+        }
+    };
+
+    let mut correct_by_id: std::collections::HashMap<String, String> =
+        std::collections::HashMap::new();
+    for (id, exam_type, correct) in rows {
+        if exam_type != body.exam_type {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "Invalid question in submission",
+                "message": format!("Question {} does not belong to {}", id, body.exam_type)
+            }));
+        }
+        correct_by_id.insert(id, correct);
+    }
+
+    for a in &body.answers {
+        if !correct_by_id.contains_key(&a.question_id) {
+            return HttpResponse::BadRequest().json(serde_json::json!({
+                "error": "Invalid question in submission",
+                "message": format!("Unknown question {}", a.question_id)
+            }));
+        }
+    }
+
+    // Presentation order: keep valid ordered ids, then append any answered
+    // questions that were missing from the order.
+    let mut order: Vec<String> = body
+        .question_order
+        .iter()
+        .flatten()
+        .filter(|id| correct_by_id.contains_key(*id))
+        .cloned()
+        .collect();
+    for a in &body.answers {
+        if !order.contains(&a.question_id) {
+            order.push(a.question_id.clone());
+        }
+    }
+    if order.is_empty() {
+        return HttpResponse::BadRequest().json(serde_json::json!({"error": "No questions to sync"}));
+    }
+
+    let now_naive = Utc::now().naive_utc();
+    let started_at = offline_ts_to_naive(body.started_at).unwrap_or(now_naive);
+    let completed_at = body
+        .completed_at
+        .as_ref()
+        .and_then(|ts| offline_ts_to_naive(*ts))
+        .unwrap_or(now_naive);
+    let now_str = naive_dt_str(now_naive);
+    let time_spent = body.time_spent_seconds.unwrap_or(0).max(0);
+    let duration = body.duration_minutes.unwrap_or(60).max(1).min(480);
+    let subjects_json =
+        serde_json::to_string(&body.subjects.clone().unwrap_or_default()).unwrap_or_else(|_| "[]".into());
+    let filter_values_json = body.filter_values.as_ref().map(|v| v.to_string());
+    let order_json = serde_json::to_string(&order).unwrap_or_else(|_| "[]".into());
+
+    // 1. Ensure the session row exists; it stays non-completed until the
+    //    final update so a crashed retry re-runs grading instead of
+    //    short-circuiting on the idempotency check.
+    let upsert = data
+        .db
+        .execute(
+            "INSERT INTO exam_sessions (id, user_id, exam_type, mode, subjects, question_count, duration_minutes, status, started_at, filter_values, question_order)
+             VALUES (?, ?, ?, ?, ?, ?, ?, 'in_progress', ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET question_count = excluded.question_count, question_order = excluded.question_order, filter_values = excluded.filter_values",
+            libsql::params![
+                session_id.clone(),
+                user_id.clone(),
+                body.exam_type.clone(),
+                body.mode.clone().unwrap_or_else(|| "exam".to_string()),
+                subjects_json.clone(),
+                order.len() as i32,
+                duration,
+                naive_dt_str(started_at),
+                opt_str(filter_values_json.clone()),
+                order_json.clone()
+            ],
+        )
+        .await;
+
+    if let Err(e) = upsert {
+        log::error!("Offline sync session upsert error: {}", e);
+        return HttpResponse::InternalServerError().json(serde_json::json!({"error": "Failed to save session"}));
+    }
+
+    // 2. Grade every answer server-side and upsert it.
+    for answer in &body.answers {
+        let correct = correct_by_id
+            .get(&answer.question_id)
+            .cloned()
+            .unwrap_or_default();
+        let is_correct = answer.selected_answer.to_uppercase() == correct;
+        let answer_id = Uuid::new_v4().to_string();
+        let _ = data
+            .db
+            .execute(
+                "INSERT INTO exam_answers (id, session_id, question_id, selected_answer, is_correct, time_spent_seconds, answered_at)
+                 VALUES (?, ?, ?, ?, ?, ?, ?)
+                 ON CONFLICT(session_id, question_id) DO UPDATE SET selected_answer = excluded.selected_answer, is_correct = excluded.is_correct, time_spent_seconds = excluded.time_spent_seconds, answered_at = excluded.answered_at",
+                libsql::params![
+                    answer_id,
+                    session_id.clone(),
+                    answer.question_id.clone(),
+                    answer.selected_answer.to_uppercase(),
+                    is_correct,
+                    answer.time_spent_seconds.unwrap_or(0),
+                    now_str.clone()
+                ],
+            )
+            .await;
+    }
+
+    // 3. Recompute totals from the stored answers.
+    let stats = data
+        .db
+        .fetch_one::<(i64, Option<i64>)>(
+            "SELECT COUNT(*) as total, SUM(CASE WHEN is_correct = 1 THEN 1 ELSE 0 END) as correct FROM exam_answers WHERE session_id = ?",
+            libsql::params![session_id.clone()],
+        )
+        .await
+        .unwrap_or((0, Some(0)));
+
+    let total_answered = stats.0 as i32;
+    let total_correct = stats.1.unwrap_or(0) as i32;
+    let score = if total_answered > 0 {
+        ((total_correct as f64 / total_answered as f64) * 100.0).round()
+    } else {
+        0.0
+    };
+
+    // 4. Complete the session — only now does the idempotency check above
+    //    start returning this result.
+    let complete = data
+        .db
+        .execute(
+            "UPDATE exam_sessions SET status = 'completed', completed_at = ?, score = ?, total_correct = ?, total_answered = ?, time_spent_seconds = ? WHERE id = ? AND user_id = ?",
+            libsql::params![
+                naive_dt_str(completed_at),
+                score,
+                total_correct,
+                total_answered,
+                time_spent,
+                session_id.clone(),
+                user_id.clone()
+            ],
+        )
+        .await;
+
+    if let Err(e) = complete {
+        log::error!("Offline sync complete error: {}", e);
+        return HttpResponse::InternalServerError().json(serde_json::json!({"error": "Failed to save session"}));
+    }
+
+    // 5. Return the same SessionResult shape as the online submit endpoint.
+    let updated = data
+        .db
+        .fetch_one::<ExamSession>(
+            "SELECT * FROM exam_sessions WHERE id = ?",
+            libsql::params![session_id.clone()],
+        )
+        .await;
+
+    match updated {
+        Ok(s) => HttpResponse::Ok().json(build_session_result(&data, s).await),
+        Err(e) => {
+            log::error!("Offline sync re-fetch error: {}", e);
             HttpResponse::InternalServerError().json(serde_json::json!({"error": "Internal server error"}))
         }
     }

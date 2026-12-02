@@ -94,6 +94,8 @@ async fn main() -> std::io::Result<()> {
                             .route("/exam-sessions/{id}/submit", web::post().to(handlers::auth::submit_exam_session))
                             .route("/exam-sessions/{id}/results", web::get().to(handlers::auth::get_session_results))
                             .route("/exam-sessions/{id}/abandon", web::post().to(handlers::auth::abandon_session))
+                            .route("/offline-packs", web::post().to(handlers::auth::create_offline_pack))
+                            .route("/offline-sessions", web::post().to(handlers::auth::sync_offline_session))
                             .route("/bookmarks", web::get().to(handlers::auth::list_bookmarks))
                             .route("/bookmarks", web::post().to(handlers::auth::create_bookmark))
                             .route("/bookmarks/{questionId}", web::delete().to(handlers::auth::delete_bookmark))
