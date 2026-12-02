@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { api } from '../lib/api';
 import { optionLetter, scoreBgClass, scoreBorderClass, scoreTextClass } from '../lib/utils';
+import { getRecord, recordToSession } from '../lib/offline';
+import { syncPendingOffline } from '../lib/sync';
 import type { SessionResult as SessionResultType } from '@exam-portal/types';
 
 export default function SessionResult() {
@@ -10,27 +12,111 @@ export default function SessionResult() {
   const [result, setResult] = useState<SessionResultType | null>(null);
   const [loading, setLoading] = useState(true);
   const [showReview, setShowReview] = useState(false);
+  const [pendingSync, setPendingSync] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [localOnly, setLocalOnly] = useState(false);
 
   const load = useCallback(async () => {
     if (!sessionId) return;
+    setLoading(true);
+    setPendingSync(false);
+    setLocalOnly(false);
+
+    // 1. Server result (authoritative once synced).
     try {
       const res = await api.sessions.results(sessionId);
       setResult(res);
+      setLoading(false);
+      return;
     } catch {
-      // leave result null; UI shows fallback
+      // offline / not synced yet — try the local copy below
+    }
+
+    // 2. Local record: graded on-device, or completed but awaiting sync.
+    try {
+      const rec = await getRecord(sessionId);
+      if (rec && rec.status === 'completed') {
+        if (rec.local_result) {
+          setResult({
+            session: recordToSession(rec),
+            total_correct: rec.local_result.total_correct,
+            total_answered: rec.local_result.total_answered,
+            score: rec.local_result.score,
+            by_subject: rec.local_result.by_subject,
+            by_difficulty: rec.local_result.by_difficulty,
+            questions: rec.local_result.questions,
+          });
+          setLocalOnly(true);
+        } else {
+          // Completed on-device without local grading (server-sourced exam):
+          // answers are safe, but only the server can produce the score.
+          setPendingSync(true);
+        }
+        return;
+      }
+      setResult(null);
+    } catch {
+      setResult(null);
     } finally {
       setLoading(false);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId]);
 
   useEffect(() => {
     void load();
   }, [load]);
 
+  async function retrySync() {
+    if (!sessionId) return;
+    setSyncing(true);
+    try {
+      const out = await syncPendingOffline();
+      if (out.synced > 0) {
+        await load();
+      } else if (out.error) {
+        // still offline or failed — keep the pending view with the message
+        setPendingSync(true);
+      }
+    } finally {
+      setSyncing(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center">
         <p className="text-sm text-neutral-500">Loading results…</p>
+      </div>
+    );
+  }
+
+  if (pendingSync) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-4 px-6 text-center">
+        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-warning-50 text-3xl">
+          ⏳
+        </div>
+        <p className="text-base font-extrabold text-neutral-900">Waiting to sync</p>
+        <p className="max-w-sm text-sm text-neutral-500">
+          Your exam is saved on this device. The score will appear once Examinery
+          reconnects and uploads your answers.
+        </p>
+        <div className="flex gap-3">
+          <button
+            onClick={() => void retrySync()}
+            disabled={syncing}
+            className="rounded-lg bg-primary-500 px-5 py-2.5 text-sm font-bold text-neutral-900 disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {syncing ? 'Syncing…' : 'Retry Sync'}
+          </button>
+          <button
+            onClick={() => navigate('/history')}
+            className="rounded-lg border-[1.5px] border-neutral-200 bg-white px-5 py-2.5 text-sm font-bold text-neutral-700"
+          >
+            View History
+          </button>
+        </div>
       </div>
     );
   }
@@ -73,6 +159,11 @@ export default function SessionResult() {
         <span className="mt-3 inline-block rounded-full bg-neutral-100 px-3 py-1.5 text-xs font-bold capitalize text-neutral-700">
           {result.session.status.replace('_', ' ')}
         </span>
+        {localOnly && (
+          <p className="mt-2 text-[12px] font-bold text-warning-600">
+            Saved on this device · will sync automatically
+          </p>
+        )}
       </div>
 
       <div className="mx-auto max-w-3xl px-8">

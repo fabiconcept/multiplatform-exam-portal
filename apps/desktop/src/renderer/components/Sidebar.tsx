@@ -3,6 +3,11 @@ import { useAuth } from '../hooks/useAuth';
 
 interface SidebarProps {
   isOnline: boolean;
+  /** Completed local exams waiting to be uploaded. */
+  pendingCount?: number;
+  syncing?: boolean;
+  syncNote?: string | null;
+  onSync?: () => void;
 }
 
 const links = [
@@ -11,7 +16,13 @@ const links = [
   { to: '/history', label: 'History', end: false },
 ];
 
-export default function Sidebar({ isOnline }: SidebarProps) {
+export default function Sidebar({
+  isOnline,
+  pendingCount = 0,
+  syncing = false,
+  syncNote = null,
+  onSync,
+}: SidebarProps) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
@@ -60,6 +71,29 @@ export default function Sidebar({ isOnline }: SidebarProps) {
           />
           {isOnline ? 'Online' : 'Offline'}
         </div>
+
+        {pendingCount > 0 && (
+          <div className="mt-2 rounded-lg bg-warning-50 px-2.5 py-2">
+            <p className="text-[11px] font-semibold text-warning-600">
+              {pendingCount} exam{pendingCount === 1 ? '' : 's'} saved on this device
+              {isOnline ? ' — not yet synced' : ' — will sync when online'}
+            </p>
+            {isOnline && onSync && (
+              <button
+                onClick={onSync}
+                disabled={syncing}
+                className="mt-1.5 w-full rounded-md bg-warning-100 px-2 py-1 text-[11px] font-extrabold text-warning-700 transition-colors hover:bg-warning-200 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {syncing ? 'Syncing…' : 'Sync now'}
+              </button>
+            )}
+          </div>
+        )}
+
+        {syncNote && (
+          <p className="mt-2 text-[11px] font-medium text-neutral-500">{syncNote}</p>
+        )}
+
         {user && (
           <div className="mt-3">
             <p className="truncate text-sm font-semibold text-neutral-900">{user.name}</p>

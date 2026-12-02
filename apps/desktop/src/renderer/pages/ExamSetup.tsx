@@ -2,7 +2,19 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { api, ApiError } from '../lib/api';
-import type { Exam, Subject, UsageStatus } from '@exam-portal/types';
+import {
+  cacheExams,
+  cacheSubjects,
+  findLatestPack,
+  getCatalog,
+  listPacks,
+  newLocalSessionId,
+  removePack,
+  savePack,
+  saveRecord,
+} from '../lib/offline';
+import { useOnline } from '../lib/useOnline';
+import type { Exam, OfflinePack, OfflineRecord, Subject, UsageStatus } from '@exam-portal/types';
 
 const QUESTION_COUNTS = [5, 10, 20, 30];
 const DURATIONS = [5, 10, 20, 30];
@@ -11,6 +23,7 @@ export default function ExamSetup() {
   const { examId } = useParams<{ examId: string }>();
   const { user } = useAuth();
   const navigate = useNavigate();
+  const isOnline = useOnline();
   const [exam, setExam] = useState<Exam | null>(null);
   const [subjects, setSubjects] = useState<Subject[]>([]);
   const [usage, setUsage] = useState<UsageStatus | null>(null);
@@ -20,28 +33,61 @@ export default function ExamSetup() {
   const [duration, setDuration] = useState(10);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [pack, setPack] = useState<OfflinePack | null>(null);
+  const [savingPack, setSavingPack] = useState(false);
+  const [cached, setCached] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     (async () => {
       try {
         const [examsRes, usageRes] = await Promise.all([
           api.exams.list(),
           api.auth.usageStatus().catch(() => null),
         ]);
+        if (cancelled) return;
         const found = examsRes.exams.find((e) => e.id === examId) || null;
         setExam(found);
         setUsage(usageRes);
         if (found) {
           const subj = await api.exams.subjects(found.id);
+          if (cancelled) return;
           setSubjects(subj.subjects);
+          // Cache for offline browsing.
+          void cacheExams(examsRes.exams);
+          void cacheSubjects(found.id, subj.subjects);
         }
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Could not load exam');
+        if (cancelled) return;
+        // Offline or server unreachable — fall back to the cached catalog.
+        const catalog = await getCatalog().catch(() => null);
+        const found = catalog?.exams.find((e) => e.id === examId) || null;
+        if (found) {
+          setExam(found);
+          setSubjects(catalog?.subjects?.[found.id] ?? []);
+          setCached(true);
+        } else {
+          setError(err instanceof Error ? err.message : 'Could not load exam');
+        }
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
+    return () => {
+      cancelled = true;
+    };
   }, [examId]);
+
+  useEffect(() => {
+    if (!exam) return;
+    let cancelled = false;
+    void findLatestPack(exam.slug).then((p) => {
+      if (!cancelled) setPack(p);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [exam]);
 
   const isActivated = user?.is_active || usage?.is_activated || false;
   const freeRemaining = usage?.remaining ?? 5;
@@ -84,6 +130,70 @@ export default function ExamSetup() {
     }
   }
 
+  async function saveOfflinePack() {
+    if (!exam) return;
+    setSavingPack(true);
+    setError(null);
+    try {
+      const downloaded = await api.offline.downloadPack({
+        exam_type: exam.slug,
+        mode: 'exam',
+        subjects: selectedSubjects.length > 0 ? selectedSubjects : undefined,
+        question_count: effectiveCount,
+        duration_minutes: duration,
+      });
+      // Keep only the newest pack per exam.
+      const existing = await listPacks();
+      for (const p of existing) {
+        if (p.exam_type === downloaded.exam_type && p.pack_id !== downloaded.pack_id) {
+          await removePack(p.pack_id);
+        }
+      }
+      await savePack(downloaded);
+      setPack(downloaded);
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 403 || err.status === 400)) {
+        setError(err.message);
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not prepare offline pack');
+      }
+    } finally {
+      setSavingPack(false);
+    }
+  }
+
+  async function startOffline() {
+    if (!exam || !pack) return;
+    setStarting(true);
+    setError(null);
+    try {
+      const id = newLocalSessionId();
+      const record: OfflineRecord = {
+        id,
+        source: 'pack',
+        status: 'in_progress',
+        exam_type: pack.exam_type,
+        mode: pack.mode,
+        subjects: pack.subjects,
+        question_count: pack.questions.length,
+        duration_minutes: pack.duration_minutes,
+        filter_values: pack.filter_values ?? null,
+        pack_id: pack.pack_id,
+        started_at: Math.floor(Date.now() / 1000),
+        time_left_seconds: pack.duration_minutes * 60,
+        question_order: pack.questions.map((q) => q.id),
+        answers: {},
+        questions: pack.questions,
+      };
+      await saveRecord(record);
+      navigate(`/practice/${id}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not start offline exam');
+    } finally {
+      setStarting(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="flex h-full items-center justify-center">
@@ -95,7 +205,9 @@ export default function ExamSetup() {
   if (!exam) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-4">
-        <p className="text-neutral-600">Exam not found</p>
+        <p className="text-neutral-600">
+          {error || 'Exam not found'}
+        </p>
         <button
           onClick={() => navigate('/exams')}
           className="rounded-lg bg-primary-500 px-4 py-2 text-sm font-bold text-neutral-900"
@@ -139,7 +251,13 @@ export default function ExamSetup() {
       </div>
 
       <div className="mx-auto max-w-3xl px-8">
-        {!isActivated && (
+        {!isOnline && cached && (
+          <div className="mt-5 rounded-xl border border-warning-100 bg-warning-50 px-4 py-3.5 text-[13px] leading-relaxed text-neutral-800">
+            You're offline — showing cached exam details. Saved offline packs still work.
+          </div>
+        )}
+
+        {isOnline && !isActivated && (
           <div className="mt-5 rounded-xl border border-warning-100 bg-warning-50 px-4 py-3.5 text-[13px] leading-relaxed text-neutral-800">
             Free plan: {Math.max(0, freeRemaining)} of 5 questions remaining — your session will
             be capped automatically.
@@ -207,15 +325,79 @@ export default function ExamSetup() {
           </div>
         </section>
 
-        <button
-          onClick={() => void startSession()}
-          disabled={starting}
-          className="mt-10 w-full rounded-2xl bg-primary-500 py-4 text-base font-extrabold text-neutral-900 shadow-card transition-all hover:bg-primary-400 disabled:cursor-not-allowed disabled:opacity-70"
-        >
-          {starting
-            ? 'Starting…'
-            : `Start Exam · ${effectiveCount} Qs · ${duration} min`}
-        </button>
+        {pack && (
+          <div className="mt-6 rounded-xl border border-success-100 bg-success-50 px-4 py-3.5 text-[13px] leading-relaxed text-success-700">
+            <span className="font-extrabold">Offline pack ready</span> — {pack.question_count}{' '}
+            questions · {pack.duration_minutes} min
+            {!isOnline && ' · works without internet'}
+          </div>
+        )}
+
+        {!isOnline && !pack && (
+          <div className="mt-6 rounded-xl border border-warning-100 bg-warning-50 px-4 py-3.5 text-[13px] leading-relaxed text-neutral-800">
+            You're offline and no offline pack has been saved for this exam yet. Connect to the
+            internet once and tap <strong>Prepare Offline Pack</strong> to take exams without a
+            connection.
+          </div>
+        )}
+
+        <div className="mt-10 space-y-3">
+          {isOnline ? (
+            <>
+              <button
+                onClick={() => void startSession()}
+                disabled={starting}
+                className="w-full rounded-2xl bg-primary-500 py-4 text-base font-extrabold text-neutral-900 shadow-card transition-all hover:bg-primary-400 disabled:cursor-not-allowed disabled:opacity-70"
+              >
+                {starting
+                  ? 'Starting…'
+                  : `Start Exam · ${effectiveCount} Qs · ${duration} min`}
+              </button>
+
+              {pack ? (
+                <button
+                  onClick={() => void startOffline()}
+                  disabled={starting}
+                  className="w-full rounded-2xl border-[1.5px] border-neutral-900 bg-white py-4 text-base font-extrabold text-neutral-900 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {starting
+                    ? 'Starting…'
+                    : `Start Offline · Pack ${pack.question_count} Qs · ${pack.duration_minutes} min`}
+                </button>
+              ) : (
+                <button
+                  onClick={() => void saveOfflinePack()}
+                  disabled={savingPack}
+                  className="w-full rounded-2xl border-[1.5px] border-neutral-200 bg-white py-4 text-base font-bold text-neutral-800 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {savingPack ? 'Preparing pack…' : 'Prepare Offline Pack'}
+                </button>
+              )}
+
+              {pack && (
+                <button
+                  onClick={() => void saveOfflinePack()}
+                  disabled={savingPack}
+                  className="w-full py-1 text-center text-[13px] font-bold text-neutral-500 underline transition-colors hover:text-neutral-700 disabled:opacity-60"
+                >
+                  {savingPack ? 'Refreshing pack…' : 'Re-download offline pack'}
+                </button>
+              )}
+            </>
+          ) : (
+            <button
+              onClick={() => void startOffline()}
+              disabled={starting || !pack}
+              className="w-full rounded-2xl bg-primary-500 py-4 text-base font-extrabold text-neutral-900 shadow-card transition-all hover:bg-primary-400 disabled:cursor-not-allowed disabled:opacity-55"
+            >
+              {starting
+                ? 'Starting…'
+                : pack
+                  ? `Start Offline Exam · ${pack.question_count} Qs · ${pack.duration_minutes} min`
+                  : 'Offline pack required'}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

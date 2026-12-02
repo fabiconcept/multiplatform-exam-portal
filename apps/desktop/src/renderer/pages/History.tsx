@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
 import { formatDateTs } from '../lib/utils';
-import type { Exam, ExamSession } from '@exam-portal/types';
+import { listRecords, recordToSession } from '../lib/offline';
+import type { Exam, ExamSession, OfflineRecord } from '@exam-portal/types';
 
 function statusClasses(status: string): string {
   switch (status) {
@@ -15,25 +16,63 @@ function statusClasses(status: string): string {
   }
 }
 
+type HistoryItem = {
+  session: ExamSession;
+  /** True when the row comes from the on-device store (not yet on the server). */
+  local: boolean;
+  record?: OfflineRecord;
+};
+
 export default function History() {
   const navigate = useNavigate();
-  const [sessions, setSessions] = useState<ExamSession[]>([]);
+  const [items, setItems] = useState<HistoryItem[]>([]);
   const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [offline, setOffline] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
+    setOffline(false);
+    let serverSessions: ExamSession[] | null = null;
     try {
-      const [list, examsRes] = await Promise.all([
-        api.sessions.list(),
-        api.exams.list().catch(() => ({ exams: [] as Exam[], total: 0 })),
-      ]);
-      setSessions(list.sessions);
-      setExams(examsRes.exams);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load history');
+      const list = await api.sessions.list();
+      serverSessions = list.sessions;
+    } catch {
+      // offline or server unreachable — fall back to local records
+      setOffline(true);
+    }
+
+    try {
+      const records = await listRecords();
+      const serverIds = new Set(serverSessions?.map((s) => s.id) ?? []);
+      const localItems: HistoryItem[] = records
+        .filter((r) => !serverIds.has(r.id))
+        .map((r) => ({ session: recordToSession(r), local: true, record: r }));
+      const serverItems: HistoryItem[] = (serverSessions ?? []).map((s) => ({
+        session: s,
+        local: false,
+      }));
+      const merged = [...serverItems, ...localItems].sort(
+        (a, b) => b.session.started_at - a.session.started_at
+      );
+      setItems(merged);
+
+      if (serverSessions === null && records.length === 0) {
+        setError('Could not load history. Check your connection and retry.');
+      }
+    } catch {
+      if (serverSessions === null) {
+        setError('Could not load history. Check your connection and retry.');
+      } else {
+        setItems(serverSessions.map((s) => ({ session: s, local: false })));
+      }
     } finally {
+      const examsRes = await api.exams
+        .list()
+        .then((r) => r.exams)
+        .catch(() => [] as Exam[]);
+      setExams(examsRes);
       setLoading(false);
     }
   }, []);
@@ -47,11 +86,11 @@ export default function History() {
     [exams]
   );
 
-  function openSession(item: ExamSession) {
-    if (item.status === 'in_progress') {
-      navigate(`/practice/${item.id}`);
+  function openSession(item: HistoryItem) {
+    if (item.session.status === 'in_progress') {
+      navigate(`/practice/${item.session.id}`);
     } else {
-      navigate(`/results/${item.id}`);
+      navigate(`/results/${item.session.id}`);
     }
   }
 
@@ -70,6 +109,13 @@ export default function History() {
         Resume in-progress exams or review past results.
       </p>
 
+      {offline && items.length > 0 && (
+        <div className="mt-4 rounded-xl border border-warning-100 bg-warning-50 px-4 py-3 text-[13px] font-semibold text-warning-700">
+          You're offline — showing exams saved on this device. They'll appear in your
+          server history once synced.
+        </div>
+      )}
+
       {error && (
         <div className="mt-6 rounded-xl bg-error-50 px-5 py-4 text-sm font-medium text-error-700">
           <p>{error}</p>
@@ -79,7 +125,7 @@ export default function History() {
         </div>
       )}
 
-      {!error && sessions.length === 0 && (
+      {!error && items.length === 0 && (
         <div className="mt-20 text-center">
           <p className="text-lg font-extrabold text-neutral-900">No sessions yet</p>
           <p className="mt-2 text-sm text-neutral-500">Start an exam and it will show up here.</p>
@@ -93,42 +139,48 @@ export default function History() {
       )}
 
       <div className="mt-6 space-y-3">
-        {sessions.map((item) => {
+        {items.map((item) => {
+          const { session, local } = item;
           const pct =
-            item.score != null && item.total_answered ? Math.round(item.score) : null;
+            session.score != null && session.total_answered ? Math.round(session.score) : null;
           const canOpen =
-            item.status === 'completed' ||
-            item.status === 'expired' ||
-            item.status === 'in_progress';
+            session.status === 'completed' ||
+            session.status === 'expired' ||
+            session.status === 'in_progress';
+          const pendingSync = local && session.status === 'completed';
           return (
             <button
-              key={item.id}
+              key={session.id}
               onClick={() => canOpen && openSession(item)}
               disabled={!canOpen}
               className="w-full rounded-2xl bg-white p-5 text-left shadow-card transition-shadow hover:shadow-card-hover disabled:cursor-default disabled:opacity-70"
             >
               <div className="flex items-center justify-between gap-3">
                 <p className="truncate text-base font-extrabold text-neutral-900">
-                  {examName(item.exam_type)}
+                  {examName(session.exam_type)}
                 </p>
                 <span
-                  className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-extrabold capitalize ${statusClasses(
-                    item.status
-                  )}`}
+                  className={`shrink-0 rounded-full px-2.5 py-1 text-[11px] font-extrabold capitalize ${
+                    pendingSync
+                      ? 'bg-warning-50 text-warning-600'
+                      : local
+                        ? 'bg-background-100 text-neutral-600'
+                        : statusClasses(session.status)
+                  }`}
                 >
-                  {item.status.replace('_', ' ')}
+                  {pendingSync ? 'Pending sync' : local ? 'Local draft' : session.status.replace('_', ' ')}
                 </span>
               </div>
 
-              <p className="mt-1.5 text-xs text-neutral-500">{formatDateTs(item.started_at)}</p>
+              <p className="mt-1.5 text-xs text-neutral-500">{formatDateTs(session.started_at)}</p>
 
               <div className="mt-2.5 flex flex-wrap gap-4 text-[13px] font-medium text-neutral-700">
-                <span>📝 {item.question_count} questions</span>
-                <span>⏱ {item.duration_minutes} min</span>
-                {item.mode ? <span>🎯 {item.mode}</span> : null}
+                <span>📝 {session.question_count} questions</span>
+                <span>⏱ {session.duration_minutes} min</span>
+                {session.mode ? <span>🎯 {session.mode}</span> : null}
               </div>
 
-              {item.status === 'completed' && pct !== null && (
+              {session.status === 'completed' && pct !== null && (
                 <div className="mt-3 flex items-center gap-3 border-t border-neutral-100 pt-3">
                   <span
                     className={`text-2xl font-black ${
@@ -138,13 +190,21 @@ export default function History() {
                     {pct}%
                   </span>
                   <span className="flex-1 text-[13px] text-neutral-600">
-                    {item.total_correct ?? 0}/{item.total_answered ?? 0} correct
+                    {session.total_correct ?? 0}/{session.total_answered ?? 0} correct
                   </span>
                   <span className="text-sm font-bold text-accent-600">View ›</span>
                 </div>
               )}
 
-              {item.status === 'in_progress' && (
+              {session.status === 'completed' && pct === null && pendingSync && (
+                <div className="mt-3 border-t border-neutral-100 pt-3">
+                  <span className="text-[13px] font-semibold text-warning-600">
+                    Saved on this device — waiting to sync
+                  </span>
+                </div>
+              )}
+
+              {session.status === 'in_progress' && (
                 <div className="mt-3 border-t border-neutral-100 pt-3">
                   <span className="text-[13px] font-semibold text-warning-600">
                     Continue from where you left off — answers saved

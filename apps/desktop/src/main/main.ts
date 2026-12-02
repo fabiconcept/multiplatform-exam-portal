@@ -1,5 +1,6 @@
-import { app, BrowserWindow } from 'electron';
+import { app, BrowserWindow, ipcMain } from 'electron';
 import path from 'path';
+import { getOfflineState, setOfflineState } from './offlineStore';
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -32,6 +33,9 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  ipcMain.handle('offline:get-state', () => getOfflineState());
+  ipcMain.handle('offline:set-state', (_event, state) => setOfflineState(state));
+
   createWindow();
 
   app.on('activate', () => {

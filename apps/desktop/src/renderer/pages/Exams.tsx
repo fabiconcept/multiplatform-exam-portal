@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
+import { cacheExams, getCatalog } from '../lib/offline';
 import type { Exam } from '@exam-portal/types';
 
 export default function Exams() {
@@ -8,14 +9,24 @@ export default function Exams() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [cached, setCached] = useState(false);
 
   const load = useCallback(async () => {
     setError(null);
+    setCached(false);
     try {
       const res = await api.exams.list();
       setExams(res.exams.filter((e) => e.is_active));
+      // Keep a local copy so this page keeps working offline.
+      void cacheExams(res.exams);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not load exams');
+      const catalog = await getCatalog().catch(() => null);
+      if (catalog && catalog.exams.length > 0) {
+        setExams(catalog.exams.filter((e) => e.is_active));
+        setCached(true);
+      } else {
+        setError(err instanceof Error ? err.message : 'Could not load exams');
+      }
     } finally {
       setLoading(false);
     }
@@ -39,6 +50,13 @@ export default function Exams() {
       <p className="mt-1 text-sm text-neutral-500">
         Pick an exam to configure and start a session.
       </p>
+
+      {cached && (
+        <div className="mt-4 rounded-xl border border-warning-100 bg-warning-50 px-4 py-3 text-[13px] font-semibold text-warning-700">
+          You're offline — showing cached exams. Offline exam packs you saved earlier
+          still work.
+        </div>
+      )}
 
       {error && (
         <div className="mt-6 rounded-xl bg-error-50 px-5 py-4 text-sm font-medium text-error-700">
