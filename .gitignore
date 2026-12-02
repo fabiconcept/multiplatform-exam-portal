@@ -40,6 +40,7 @@ apps/mobile/android/
 
 # Electron
 apps/desktop/release/
+apps/mobile/release/
 
 # Secrets
 *.pem

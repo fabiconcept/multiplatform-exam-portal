@@ -9,7 +9,9 @@
       "resizeMode": "contain",
       "backgroundColor": "#F5C518"
     },
-    "assetBundlePatterns": ["**/*"],
+    "assetBundlePatterns": [
+      "**/*"
+    ],
     "ios": {
       "supportsTablet": true,
       "bundleIdentifier": "com.examinery.app"
@@ -22,6 +24,12 @@
     },
     "web": {
       "bundler": "metro"
-    }
+    },
+    "extra": {
+      "eas": {
+        "projectId": "ec493863-e6f2-4757-b8c4-15008d4ba62f"
+      }
+    },
+    "owner": "fabiconcept"
   }
 }
