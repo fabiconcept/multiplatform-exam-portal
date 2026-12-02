@@ -12,6 +12,10 @@ type AuthState = {
   login: (email: string, password: string) => Promise<void>;
   register: (name: string, email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
+  /** Re-fetch /auth/me and update the cached user (after profile updates etc.). */
+  refreshUser: () => Promise<User | null>;
+  /** Replace the cached user locally (e.g. after activation returns a new user). */
+  setUser: (user: User) => void;
 };
 
 const AuthContext = createContext<AuthState | null>(null);
@@ -72,9 +76,19 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(res.user);
   }, []);
 
+  const refreshUser = useCallback(async () => {
+    try {
+      const me = await api.auth.me();
+      setUser(me);
+      return me;
+    } catch {
+      return null;
+    }
+  }, []);
+
   const value = useMemo(
-    () => ({ user, token, isLoading, login, register, logout }),
-    [user, token, isLoading, login, register, logout]
+    () => ({ user, token, isLoading, login, register, logout, refreshUser, setUser }),
+    [user, token, isLoading, login, register, logout, refreshUser]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

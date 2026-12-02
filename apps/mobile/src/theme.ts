@@ -1,5 +1,7 @@
 // Design tokens — mirrors apps/web/tailwind.config.js
-export const colors = {
+// Light palette (default). Use useColors() in screens so dark mode applies.
+
+export const lightColors = {
   primary: {
     50: '#FFF9E6',
     100: '#FFF0B3',
@@ -58,6 +60,75 @@ export const colors = {
   },
   white: '#FFFFFF',
 } as const;
+
+export const darkColors = {
+  primary: {
+    50: '#221D04',
+    100: '#332C06',
+    200: '#4A4009',
+    300: '#725B08',
+    400: '#A3820B',
+    500: '#F5C518',
+    600: '#FFD94D',
+    700: '#FFE680',
+    800: '#FFF0B3',
+    900: '#FFF9E6',
+  },
+  accent: {
+    50: '#2B1409',
+    100: '#401C0E',
+    500: '#FF6B35',
+    600: '#FF8A5B',
+    700: '#FFA57D',
+  },
+  bg: {
+    50: '#0E1013',
+    100: '#14171C',
+    200: '#1B1F26',
+  },
+  neutral: {
+    50: '#121419',
+    100: '#1A1D24',
+    200: '#262A33',
+    300: '#343945',
+    400: '#4A5160',
+    500: '#6B7383',
+    600: '#8B93A3',
+    700: '#AEB6C4',
+    800: '#D0D6E0',
+    900: '#EEF1F6',
+  },
+  success: {
+    50: '#0B2417',
+    100: '#123324',
+    500: '#00C355',
+    600: '#2BD96F',
+    700: '#5CE692',
+  },
+  warning: {
+    50: '#2A2105',
+    100: '#3D3008',
+    500: '#FFB900',
+    600: '#FFCB3D',
+  },
+  error: {
+    50: '#2B0F0F',
+    100: '#3F1616',
+    500: '#FF5555',
+    600: '#FF7373',
+    700: '#FF9494',
+  },
+  white: '#171A20',
+} as const;
+
+// Widen literal hex types so light & dark palettes share one `Colors` type.
+type Widen<T> = { [K in keyof T]: T[K] extends object ? Widen<T[K]> : string };
+
+export type Colors = Widen<typeof lightColors>;
+export type ThemeMode = 'light' | 'dark';
+
+/** Static light palette — for non-reactive use (splash, constants). */
+export const colors = lightColors;
 
 export const radius = {
   sm: 8,

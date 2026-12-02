@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -13,14 +13,77 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { useAuth } from '../hooks/useAuth';
-import { colors, radius } from '../theme';
+import { useColors } from '../hooks/useTheme';
+import { radius, type Colors } from '../theme';
 import type { RootStackParamList } from '../navigation/types';
 
 type Props = NativeStackScreenProps<RootStackParamList, 'Login'>;
 
+const makeStyles = (c: Colors) =>
+  StyleSheet.create({
+    container: { flex: 1, backgroundColor: c.bg[100] },
+    inner: { flex: 1, paddingHorizontal: 24, justifyContent: 'space-between' },
+    brand: { alignItems: 'center', marginTop: 24 },
+    logo: {
+      width: 72,
+      height: 72,
+      borderRadius: radius.xl,
+      backgroundColor: c.primary[500],
+      alignItems: 'center',
+      justifyContent: 'center',
+      marginBottom: 16,
+    },
+    logoText: { fontSize: 40, fontWeight: '900', color: c.neutral[900] },
+    title: { fontSize: 34, fontWeight: '800', color: c.neutral[900], letterSpacing: -0.5 },
+    subtitle: {
+      fontSize: 15,
+      color: c.neutral[600],
+      marginTop: 8,
+      textAlign: 'center',
+      paddingHorizontal: 16,
+    },
+    form: {
+      backgroundColor: c.white,
+      borderRadius: radius.lg,
+      padding: 24,
+      shadowColor: '#000',
+      shadowOpacity: 0.08,
+      shadowRadius: 16,
+      shadowOffset: { width: 0, height: 6 },
+      elevation: 3,
+    },
+    label: { fontSize: 13, fontWeight: '600', color: c.neutral[700], marginBottom: 6, marginTop: 14 },
+    input: {
+      borderWidth: 1.5,
+      borderColor: c.neutral[200],
+      borderRadius: radius.md,
+      paddingHorizontal: 14,
+      paddingVertical: 13,
+      fontSize: 16,
+      color: c.neutral[900],
+      backgroundColor: c.white,
+    },
+    forgotWrap: { alignSelf: 'flex-end', marginTop: 10 },
+    forgot: { fontSize: 13, fontWeight: '600', color: c.accent[600] },
+    button: {
+      backgroundColor: c.primary[500],
+      borderRadius: radius.md,
+      paddingVertical: 16,
+      alignItems: 'center',
+      marginTop: 24,
+    },
+    buttonDisabled: { opacity: 0.7 },
+    buttonText: { fontSize: 16, fontWeight: '700', color: c.neutral[900] },
+    linkWrap: { marginTop: 18, alignItems: 'center' },
+    link: { fontSize: 14, color: c.neutral[600] },
+    linkStrong: { color: c.accent[600], fontWeight: '700' },
+  });
+
 export default function LoginScreen({ navigation }: Props) {
   const { login } = useAuth();
+  const c = useColors();
   const insets = useSafeAreaInsets();
+  const styles = useMemo(() => makeStyles(c), [c]);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -59,7 +122,7 @@ export default function LoginScreen({ navigation }: Props) {
           <TextInput
             style={styles.input}
             placeholder="you@example.com"
-            placeholderTextColor={colors.neutral[400]}
+            placeholderTextColor={c.neutral[400]}
             value={email}
             onChangeText={setEmail}
             keyboardType="email-address"
@@ -72,11 +135,15 @@ export default function LoginScreen({ navigation }: Props) {
           <TextInput
             style={styles.input}
             placeholder="Your password"
-            placeholderTextColor={colors.neutral[400]}
+            placeholderTextColor={c.neutral[400]}
             value={password}
             onChangeText={setPassword}
             secureTextEntry
           />
+
+          <TouchableOpacity style={styles.forgotWrap} onPress={() => navigation.navigate('ForgotPassword')}>
+            <Text style={styles.forgot}>Forgot password?</Text>
+          </TouchableOpacity>
 
           <TouchableOpacity
             style={[styles.button, loading && styles.buttonDisabled]}
@@ -85,7 +152,7 @@ export default function LoginScreen({ navigation }: Props) {
             activeOpacity={0.85}
           >
             {loading ? (
-              <ActivityIndicator color={colors.neutral[900]} />
+              <ActivityIndicator color={c.neutral[900]} />
             ) : (
               <Text style={styles.buttonText}>Sign In</Text>
             )}
@@ -101,66 +168,3 @@ export default function LoginScreen({ navigation }: Props) {
     </KeyboardAvoidingView>
   );
 }
-
-const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.bg[100] },
-  inner: { flex: 1, paddingHorizontal: 24, justifyContent: 'space-between' },
-  brand: { alignItems: 'center', marginTop: 24 },
-  logo: {
-    width: 72,
-    height: 72,
-    borderRadius: radius.xl,
-    backgroundColor: colors.primary[500],
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 16,
-  },
-  logoText: { fontSize: 40, fontWeight: '900', color: colors.neutral[900] },
-  title: { fontSize: 34, fontWeight: '800', color: colors.neutral[900], letterSpacing: -0.5 },
-  subtitle: {
-    fontSize: 15,
-    color: colors.neutral[600],
-    marginTop: 8,
-    textAlign: 'center',
-    paddingHorizontal: 16,
-  },
-  form: {
-    backgroundColor: colors.white,
-    borderRadius: radius.lg,
-    padding: 24,
-    shadowColor: '#000',
-    shadowOpacity: 0.08,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 3,
-  },
-  label: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: colors.neutral[700],
-    marginBottom: 6,
-    marginTop: 14,
-  },
-  input: {
-    borderWidth: 1.5,
-    borderColor: colors.neutral[200],
-    borderRadius: radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 13,
-    fontSize: 16,
-    color: colors.neutral[900],
-    backgroundColor: colors.white,
-  },
-  button: {
-    backgroundColor: colors.primary[500],
-    borderRadius: radius.md,
-    paddingVertical: 16,
-    alignItems: 'center',
-    marginTop: 24,
-  },
-  buttonDisabled: { opacity: 0.7 },
-  buttonText: { fontSize: 16, fontWeight: '700', color: colors.neutral[900] },
-  linkWrap: { marginTop: 18, alignItems: 'center' },
-  link: { fontSize: 14, color: colors.neutral[600] },
-  linkStrong: { color: colors.accent[600], fontWeight: '700' },
-});
