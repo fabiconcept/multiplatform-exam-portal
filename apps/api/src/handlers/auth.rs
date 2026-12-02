@@ -1405,7 +1405,13 @@ async fn select_session_questions(
         }
         params.push(libsql::Value::from(question_count));
 
-        return data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
+        return match data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await {
+            Ok(qs) => qs,
+            Err(e) => {
+                log::error!("select_session_questions (no subjects) failed: {}", e);
+                Vec::new()
+            }
+        };
     }
 
     let mut all_questions = Vec::new();
@@ -1441,7 +1447,13 @@ async fn select_session_questions(
         }
         params.push(libsql::Value::from(allocation));
 
-        let qs = data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
+        let qs = match data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await {
+            Ok(qs) => qs,
+            Err(e) => {
+                log::error!("select_session_questions (subject {}) failed: {}", sid, e);
+                Vec::new()
+            }
+        };
         fetched.push((sid.clone(), qs));
     }
 
@@ -1492,7 +1504,13 @@ async fn select_session_questions(
                 params.push(libsql::Value::from(b.clone()));
             }
             params.push(libsql::Value::from(top_up as i32));
-            let extra_qs = data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await.unwrap_or_default();
+            let extra_qs = match data.db.fetch_all::<ExamSessionQuestion>(&query_str, params).await {
+                Ok(qs) => qs,
+                Err(e) => {
+                    log::error!("select_session_questions (top-up {}) failed: {}", sid, e);
+                    Vec::new()
+                }
+            };
             delivered += extra_qs.len();
             qs.extend(extra_qs);
         }
