@@ -40,6 +40,10 @@ jobs:
       - name: Build workspace packages
         run: npm run build -w @exam-portal/types -w @exam-portal/utils -w @exam-portal/api-client
 
+      - name: Ensure Rollup native binary
+        if: runner.os == 'Windows'
+        run: npm install @rollup/rollup-win32-x64-msvc@4.63.1 --no-save --no-package-lock
+
       - name: Build desktop app bundle
         working-directory: apps/desktop
         run: npx tsc -p tsconfig.main.json && npx vite build --config vite.config.ts
@@ -69,6 +73,7 @@ jobs:
   release:
     name: Finalize release
     needs: build
+    if: ${{ !cancelled() && needs.build.result != 'skipped' }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
