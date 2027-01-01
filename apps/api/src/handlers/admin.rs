@@ -623,6 +623,39 @@ pub async fn resend_verification(
                 u.id,
                 u.email
             );
+
+            // Mint a fresh verification token (old ones may be expired).
+            let token = Uuid::new_v4().to_string();
+            let verification_id = Uuid::new_v4().to_string();
+            let now = Utc::now().naive_utc();
+            let expires_at = naive_dt_str(now + chrono::Duration::hours(24));
+            let now_str = naive_dt_str(now);
+
+            if let Err(e) = data.db.execute(
+                "INSERT INTO email_verifications (id, user_id, email, token, expires_at, verified, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)",
+                libsql::params![verification_id, u.id.clone(), u.email.clone(), token.clone(), expires_at, now_str],
+            ).await {
+                log::error!("Failed to store verification token for {}: {}", u.email, e);
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "error": "Failed to prepare verification email"
+                }));
+            }
+
+            // Actually send the email (logs the link if RESEND_API_KEY is missing).
+            if let Err(e) = crate::handlers::auth::send_verification_email(
+                &data.config,
+                &u.email,
+                &token,
+                &u.name,
+            )
+            .await
+            {
+                log::error!("Admin resend verification failed for {}: {}", u.email, e);
+                return HttpResponse::InternalServerError().json(serde_json::json!({
+                    "error": "Failed to send verification email. Check RESEND_API_KEY configuration."
+                }));
+            }
+
             if let Ok(Some(admin)) = data.db.fetch_optional::<User>(
                 "SELECT * FROM users WHERE role = 'admin' OR role = 'super_admin' LIMIT 1",
                 libsql::params![],
@@ -642,7 +675,7 @@ pub async fn resend_verification(
                 .await;
             }
             HttpResponse::Ok().json(serde_json::json!({
-                "message": "Verification email queued for sending"
+                "message": "Verification email sent"
             }))
         }
         Ok(None) => HttpResponse::NotFound().json(serde_json::json!({

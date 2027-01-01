@@ -8,7 +8,8 @@ import Link from 'next/link';
 
 function PaymentCallbackContent() {
   const searchParams = useSearchParams();
-  const reference = searchParams.get('ref');
+  // Paystack appends ?reference=...; older links used ?ref=...
+  const reference = searchParams.get('ref') || searchParams.get('reference');
   const token = useAuthStore((s) => s.token);
 
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'failed' | 'error'>('idle');

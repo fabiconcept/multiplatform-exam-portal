@@ -4,7 +4,7 @@ import { useEffect, type ReactNode } from 'react';
 import { useRouter, usePathname } from 'next/navigation';
 import { useAuth } from './auth-provider';
 
-const publicRoutes = ['/', '/login', '/register', '/exams', '/download', '/pricing', '/contact', '/about'];
+  const publicRoutes = ['/', '/login', '/register', '/exams', '/download', '/pricing', '/contact', '/about', '/faq', '/support', '/terms', '/privacy'];
 const authRoutes = ['/login', '/register'];
 
 export function AuthGuard({ children }: { children: ReactNode }) {

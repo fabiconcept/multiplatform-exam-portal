@@ -2,10 +2,147 @@ use actix_web::{web, HttpRequest, HttpResponse};
 use uuid::Uuid;
 use chrono::Utc;
 use rand::Rng;
+use serde::Deserialize;
 
 use crate::AppState;
 use crate::models::*;
 
+// ─── Paystack helpers ────────────────────────────────────────────────────────
+
+const PAYSTACK_API: &str = "https://api.paystack.co";
+
+#[derive(Debug, Deserialize)]
+struct PaystackInitResponse {
+    status: bool,
+    message: Option<String>,
+    data: Option<PaystackInitData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PaystackInitData {
+    authorization_url: String,
+    #[allow(dead_code)]
+    access_code: String,
+    #[allow(dead_code)]
+    reference: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct PaystackVerifyResponse {
+    status: bool,
+    message: Option<String>,
+    data: Option<PaystackVerifyData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PaystackVerifyData {
+    status: String,
+    amount: i64,
+    currency: String,
+    #[allow(dead_code)]
+    reference: String,
+}
+
+fn paystack_client(secret: &str) -> reqwest::Client {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .unwrap_or_default()
+}
+
+/// Initializes a Paystack transaction and returns the hosted checkout URL.
+async fn paystack_initialize(
+    secret: &str,
+    email: &str,
+    amount: i64,
+    reference: &str,
+    callback_url: &str,
+) -> Result<String, String> {
+    if secret.trim().is_empty() {
+        return Err("PAYSTACK_SECRET_KEY is not configured".into());
+    }
+
+    let client = paystack_client(secret);
+    let body = serde_json::json!({
+        "email": email,
+        "amount": amount,
+        "currency": "NGN",
+        "reference": reference,
+        "callback_url": callback_url,
+    });
+
+    let res = client
+        .post(format!("{}/transaction/initialize", PAYSTACK_API))
+        .bearer_auth(secret)
+        .json(&body)
+        .send()
+        .await
+        .map_err(|e| format!("Paystack request failed: {}", e))?;
+
+    let status = res.status();
+    let payload: PaystackInitResponse = res
+        .json()
+        .await
+        .map_err(|e| format!("Paystack response parse failed: {}", e))?;
+
+    if !status.is_success() || !payload.status {
+        return Err(format!(
+            "Paystack initialize error: {}",
+            payload.message.unwrap_or_else(|| status.to_string())
+        ));
+    }
+
+    payload
+        .data
+        .map(|d| d.authorization_url)
+        .ok_or_else(|| "Paystack initialize returned no authorization URL".into())
+}
+
+/// Verifies a transaction with Paystack. Returns (is_success, amount_kobo, status).
+async fn paystack_verify(
+    secret: &str,
+    reference: &str,
+) -> Result<(bool, i64, String, String), String> {
+    if secret.trim().is_empty() {
+        return Err("PAYSTACK_SECRET_KEY is not configured".into());
+    }
+
+    let client = paystack_client(secret);
+    let res = client
+        .get(format!(
+            "{}/transaction/verify/{}",
+            PAYSTACK_API,
+            reference
+        ))
+        .bearer_auth(secret)
+        .send()
+        .await
+        .map_err(|e| format!("Paystack request failed: {}", e))?;
+
+    let http_status = res.status();
+    let payload: PaystackVerifyResponse = res
+        .json()
+        .await
+        .map_err(|e| format!("Paystack response parse failed: {}", e))?;
+
+    if !http_status.is_success() || !payload.status {
+        return Err(format!(
+            "Paystack verify error: {}",
+            payload
+                .message
+                .unwrap_or_else(|| http_status.to_string())
+        ));
+    }
+
+    let d = payload
+        .data
+        .ok_or_else(|| "Paystack verify returned no data".to_string())?;
+
+    let ok = d.status.eq_ignore_ascii_case("success");
+    Ok((ok, d.amount, d.currency, d.status))
+}
+
+// ─── Existing helpers ────────────────────────────────────────────────────────
 
 fn generate_key_code() -> String {
     let mut rng = rand::thread_rng();
@@ -83,7 +220,7 @@ fn get_user_id(req: &HttpRequest, secret: &str) -> Option<String> {
 }
 
 // ---------------------------------------------------------------------------
-// POST /api/payments/init — Initialize a payment (idempotent)
+// POST /api/payments/init — Initialize a Paystack payment
 // ---------------------------------------------------------------------------
 
 pub async fn init_payment(
@@ -97,23 +234,23 @@ pub async fn init_payment(
     };
 
     // Check if user is already activated
-    let user: Option<(String, bool)> = data.db
-        .fetch_optional("SELECT id, is_active FROM users WHERE id = ?", libsql::params![user_id.clone()])
+    let user: Option<User> = data.db
+        .fetch_optional("SELECT * FROM users WHERE id = ?", libsql::params![user_id.clone()])
         .await
         .ok()
         .flatten();
 
-    match user {
-        Some((_, true)) => {
+    let user_email = match user {
+        Some(u) if u.is_active => {
             return HttpResponse::BadRequest().json(serde_json::json!({
                 "error": "Account is already activated"
             }));
         }
+        Some(u) => u.email,
         None => {
             return HttpResponse::Unauthorized().json(serde_json::json!({"error": "User not found"}));
         }
-        _ => {}
-    }
+    };
 
     // Price is fixed server-side: N3,000 (300,000 kobo). Any client-supplied
     // amount is ignored so it cannot be tampered with.
@@ -122,34 +259,37 @@ pub async fn init_payment(
     let id = Uuid::new_v4().to_string();
     let now = Utc::now().naive_utc().to_string();
     let base_url = std::env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:3001".into());
-    let payment_url = format!("{}/dashboard/payment/callback?ref={}", base_url, reference);
+    let callback_url = format!("{}/dashboard/payment/callback", base_url);
 
-    // Check for existing pending payment with same reference (idempotency)
-    let existing: Option<Payment> = data.db
-        .fetch_optional(
-            "SELECT id, user_id, amount, currency, status, reference, payment_url, metadata, created_at, updated_at FROM payments WHERE reference = ?",
-            libsql::params![reference.clone()],
-        )
-        .await
-        .ok()
-        .flatten();
+    // Create the Paystack hosted checkout session.
+    let authorization_url = match paystack_initialize(
+        &data.config.paystack_secret_key,
+        &user_email,
+        amount,
+        &reference,
+        &callback_url,
+    )
+    .await
+    {
+        Ok(url) => url,
+        Err(e) => {
+            log::error!("Paystack init failed for user {}: {}", user_id, e);
+            if e.contains("PAYSTACK_SECRET_KEY") {
+                return HttpResponse::ServiceUnavailable().json(serde_json::json!({
+                    "error": "Online payment is not configured yet. Please contact support."
+                }));
+            }
+            return HttpResponse::BadGateway().json(serde_json::json!({
+                "error": "Could not start payment. Please try again."
+            }));
+        }
+    };
 
-    if let Some(payment) = existing {
-        return HttpResponse::Ok().json(InitPaymentResponse {
-            id: payment.id,
-            reference: payment.reference,
-            amount: payment.amount,
-            currency: payment.currency,
-            status: payment.status,
-            payment_url: payment.payment_url.unwrap_or_default(),
-        });
-    }
-
-    // Create payment record
+    // Create payment record with the Paystack checkout URL
     let result = data.db
         .execute(
             "INSERT INTO payments (id, user_id, amount, currency, status, reference, payment_url, metadata, created_at, updated_at) VALUES (?, ?, ?, 'NGN', 'pending', ?, ?, NULL, ?, ?)",
-            libsql::params![id.clone(), user_id.clone(), amount, reference.clone(), payment_url.clone(), now.clone(), now],
+            libsql::params![id.clone(), user_id.clone(), amount, reference.clone(), authorization_url.clone(), now.clone(), now],
         )
         .await;
 
@@ -160,7 +300,7 @@ pub async fn init_payment(
             amount,
             currency: "NGN".to_string(),
             status: "pending".to_string(),
-            payment_url,
+            payment_url: authorization_url,
         }),
         Err(e) => {
             log::error!("Failed to init payment: {}", e);
@@ -170,7 +310,7 @@ pub async fn init_payment(
 }
 
 // ---------------------------------------------------------------------------
-// POST /api/payments/verify — Verify payment & activate user (idempotent)
+// POST /api/payments/verify — Verify with Paystack & activate user (idempotent)
 // ---------------------------------------------------------------------------
 
 pub async fn verify_payment(
@@ -229,10 +369,56 @@ pub async fn verify_payment(
         });
     }
 
+    // Ask Paystack whether this reference was actually paid.
+    let (gateway_ok, gateway_amount, gateway_currency, gateway_status) =
+        match paystack_verify(&data.config.paystack_secret_key, &reference).await {
+            Ok(v) => v,
+            Err(e) => {
+                log::error!("Paystack verify failed for {}: {}", reference, e);
+                return HttpResponse::BadGateway().json(serde_json::json!({
+                    "error": "Could not verify payment with the payment provider. Please try again."
+                }));
+            }
+        };
+
+    // Guard: amount and currency must match what we charged.
+    if gateway_amount != payment.amount || !gateway_currency.eq_ignore_ascii_case(&payment.currency) {
+        log::error!(
+            "Payment {} amount/currency mismatch: expected {} {}, got {} {}",
+            reference,
+            payment.amount,
+            payment.currency,
+            gateway_amount,
+            gateway_currency
+        );
+        return HttpResponse::BadRequest().json(serde_json::json!({
+            "error": "Payment amount does not match the expected charge."
+        }));
+    }
+
+    // Not (yet) successful at the gateway — do NOT activate.
+    if !gateway_ok {
+        let message = if gateway_status.eq_ignore_ascii_case("pending") || gateway_status.eq_ignore_ascii_case("abandoned") {
+            "Payment has not been completed yet. Please finish checkout or try again."
+        } else {
+            "Payment was not successful. Please try again."
+        };
+        return HttpResponse::Ok().json(VerifyPaymentResponse {
+            id: payment.id,
+            reference: payment.reference,
+            status: gateway_status,
+            amount: payment.amount,
+            currency: payment.currency,
+            activated: false,
+            message: message.to_string(),
+            key_code: None,
+        });
+    }
+
     // Mark payment as success
     let now = Utc::now().naive_utc().to_string();
     let update_result = data.db
-        .execute("UPDATE payments SET status = 'success', updated_at = ? WHERE id = ?", libsql::params![now.clone(), payment.id.clone()])
+        .execute("UPDATE payments SET status = 'success', updated_at = ? WHERE id = ? AND status != 'success'", libsql::params![now.clone(), payment.id.clone()])
         .await;
 
     if let Err(e) = update_result {

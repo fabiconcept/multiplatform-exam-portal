@@ -44,7 +44,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!user) {
         loadUser().then((ok) => {
           if (!ok) {
-            const publicRoutes = ['/', '/login', '/register', '/exams', '/download', '/pricing', '/contact', '/about'];
+            const publicRoutes = ['/', '/login', '/register', '/exams', '/download', '/pricing', '/contact', '/about', '/faq', '/support', '/terms', '/privacy'];
             const isPublic = publicRoutes.some((r) => pathname === r || pathname.startsWith('/exams/'));
             if (!isPublic) {
               toast.error('Session expired. Please log in again.');

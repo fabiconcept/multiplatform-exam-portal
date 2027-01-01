@@ -8,6 +8,7 @@ pub struct Config {
     pub email_from: String,
     pub frontend_url: String,
     pub cors_origins: Vec<String>,
+    pub paystack_secret_key: String,
 }
 
 impl Config {
@@ -35,6 +36,7 @@ impl Config {
             email_from: env::var("EMAIL_FROM").unwrap_or_else(|_| "Examinery <onboarding@resend.dev>".to_string()),
             frontend_url: env::var("FRONTEND_URL").unwrap_or_else(|_| "http://localhost:3001".to_string()),
             cors_origins,
+            paystack_secret_key: env::var("PAYSTACK_SECRET_KEY").unwrap_or_default(),
         }
     }
 }

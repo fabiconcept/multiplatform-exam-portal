@@ -86,7 +86,12 @@ pub async fn register(
             ).await;
 
             if let Err(e) = send_verification_email(&data.config, &body.email, &verification_token, &body.name).await {
-                log::error!("Failed to send verification email: {}", e);
+                log::error!(
+                    "Failed to send verification email during registration: {} (user: {}, token: {})",
+                    e,
+                    body.email,
+                    verification_token
+                );
             }
 
             HttpResponse::Created().json(AuthResponse {
@@ -289,13 +294,23 @@ pub async fn reset_password(
     }
 }
 
-async fn send_verification_email(
+pub async fn send_verification_email(
     config: &crate::config::Config,
     to_email: &str,
     token: &str,
     user_name: &str,
 ) -> Result<(), String> {
     use resend_rs::{Resend, types::CreateEmailBaseOptions};
+
+    if config.resend_api_key.trim().is_empty() {
+        let verify_url = format!("{}/verify-email?token={}", config.frontend_url, token);
+        log::error!(
+            "RESEND_API_KEY is not set — cannot send verification email to {}. Verification link: {}",
+            to_email,
+            verify_url
+        );
+        return Err("RESEND_API_KEY is not configured".into());
+    }
 
     let resend = Resend::new(&config.resend_api_key);
     
@@ -415,7 +430,12 @@ pub async fn send_verification(
             ).await;
 
             if let Err(e) = send_verification_email(&data.config, &user.email, &token, &user.name).await {
-                log::error!("Send verification email error: {}", e);
+                log::error!(
+                    "Send verification email error: {} (user: {}, token: {})",
+                    e,
+                    user.email,
+                    token
+                );
             }
 
             HttpResponse::Ok().json(serde_json::json!({

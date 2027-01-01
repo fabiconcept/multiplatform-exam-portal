@@ -53,3 +53,6 @@ Examinery-*.zip
 photo-backup/
 photo-preview.html
 examinery-pack/
+
+# Local API sqlite (dev)
+apps/api/exam.db

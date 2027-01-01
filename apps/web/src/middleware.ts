@@ -12,7 +12,7 @@ export function middleware(_request: NextRequest) {
   response.headers.set('X-XSS-Protection', '1; mode=block');
 
   const pathname = _request.nextUrl.pathname;
-  const publicPaths = ['/login', '/register', '/forgot-password', '/reset-password', '/verify-email', '/check-email', '/download', '/pricing', '/contact', '/about', '/blog', '/offline'];
+  const publicPaths = ['/login', '/register', '/forgot-password', '/reset-password', '/verify-email', '/check-email', '/download', '/pricing', '/contact', '/about', '/offline', '/faq', '/support', '/terms', '/privacy'];
   const publicPrefixes = ['/_next', '/api', '/exams', '/images'];
   const isPublic = publicPaths.some((p) => pathname === p) ||
     publicPrefixes.some((p) => pathname.startsWith(p)) ||

@@ -20,7 +20,8 @@
       "adaptiveIcon": {
         "backgroundColor": "#F5C518"
       },
-      "package": "com.examinery.app"
+      "package": "com.examinery.app",
+      "usesCleartextTraffic": true
     },
     "web": {
       "bundler": "metro"

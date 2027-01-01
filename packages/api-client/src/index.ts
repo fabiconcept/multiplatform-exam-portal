@@ -103,11 +103,31 @@ export class ApiClient {
       headers['Idempotency-Key'] = idempotencyKey();
     }
 
-    const res = await fetch(`${this.baseUrl}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-    });
+    const controller = new AbortController();
+    const timeoutMs = 15_000;
+    const timer =
+      typeof setTimeout === 'function' ? setTimeout(() => controller.abort(), timeoutMs) : null;
+
+    let res: Response;
+    try {
+      res = await fetch(`${this.baseUrl}${path}`, {
+        method,
+        headers,
+        body: body !== undefined ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (timer) clearTimeout(timer);
+      const aborted = (err as { name?: string })?.name === 'AbortError';
+      throw new ApiError(
+        0,
+        aborted
+          ? 'Request timed out. Please check your connection and try again.'
+          : 'Network error. Please check your connection and try again.',
+        { cause: err }
+      );
+    }
+    if (timer) clearTimeout(timer);
 
     let data: unknown = null;
     const text = await res.text();
@@ -335,12 +355,15 @@ export function createApiClient(config: ApiClientConfig): ApiClient {
   return new ApiClient(config);
 }
 
-/** Default base URL — same as web (NEXT_PUBLIC_API_URL). */
+/** Default base URL — production API. Override with EXPO_PUBLIC_API_URL /
+ * VITE_API_URL / NEXT_PUBLIC_API_URL (include the /api prefix). For local
+ * development set it to http://127.0.0.1:8080/api (web) or your LAN IP
+ * (e.g. http://192.168.x.x:8080/api) for a physical device. */
 export const DEFAULT_API_BASE =
   (typeof process !== 'undefined' &&
     (process.env.EXPO_PUBLIC_API_URL ||
       process.env.VITE_API_URL ||
       process.env.NEXT_PUBLIC_API_URL)) ||
-  'http://127.0.0.1:8080/api';
+  'https://api-examinery.vercel.app/api';
 
 export type { ApiClientConfig as ApiClientOptions };

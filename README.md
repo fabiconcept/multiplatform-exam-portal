@@ -106,9 +106,34 @@ Key variables for the API (see `apps/api/.env.example`):
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | Turso DB (empty token → local SQLite) |
 | `JWT_SECRET` | Auth signing |
 | `RESEND_API_KEY` / `EMAIL_FROM` | Transactional email |
+| `PAYSTACK_SECRET_KEY` | Paystack payments (`sk_…` from dashboard → Settings → API Keys) |
 | `FRONTEND_URL` / `CORS_ORIGINS` | Web origins |
 
-Frontends use `NEXT_PUBLIC_API_URL`, `VITE_API_URL`, or `EXPO_PUBLIC_API_URL` (must include the `/api` prefix).
+Frontends use `NEXT_PUBLIC_API_URL`, `VITE_API_URL`, or `EXPO_PUBLIC_API_URL` (must include the `/api` prefix). The mobile app defaults to the production API (`https://api-examinery.vercel.app/api`) when no env var is set.
+
+The web app's canonical origin (metadata, sitemap, robots, OG URLs) comes from `NEXT_PUBLIC_SITE_URL` (see `apps/web/.env.example`); it defaults to `https://examinery.vercel.app` when unset.
+
+### Email delivery (verification, password reset, activation keys)
+
+All email is sent from the Rust API via [Resend](https://resend.com). If users report **verification emails not arriving**:
+
+1. Set `RESEND_API_KEY` (start with `re_…` from Resend → API Keys) and `EMAIL_FROM` on the API deployment (Vercel → Project → Settings → Environment Variables), then redeploy.
+2. **Verify your sender domain** in Resend (Domains → Add Domain, add the DNS records). Until the domain is verified, Resend only delivers to the email address of the Resend account owner — everyone else gets nothing.
+3. Use a from-address on the verified domain, e.g. `Examinery <noreply@yourdomain.com>`. The default `onboarding@resend.dev` only works for testing to your own Resend login email.
+4. Check API logs for `Failed to send verification email` — if `RESEND_API_KEY` is missing, the log line includes the verification link so you can still manually verify a user.
+5. Users can resend from the check-email screen; admins can resend from the admin dashboard (users → resend verification), which now actually sends the email.
+
+### Payments (Paystack)
+
+Activation (₦3,000) is paid through [Paystack](https://paystack.com):
+
+1. Create a Paystack account and complete business verification.
+2. Copy your **Secret Key** from Dashboard → Settings → API Keys & Webhooks (`sk_test_…` for test mode, `sk_live_…` for live).
+3. Set `PAYSTACK_SECRET_KEY` on the API deployment and redeploy.
+4. Set the same `FRONTEND_URL` used by the API (e.g. `https://examinery.vercel.app`) so Paystack can redirect back to `/dashboard/payment/callback`.
+5. Payments are verified server-side against Paystack before any account is activated.
+
+Until `PAYSTACK_SECRET_KEY` is set, `/api/auth/payments/init` returns a clear "payment not configured" error instead of activating accounts without payment.
 
 ## License
 

@@ -1,12 +1,14 @@
 /** @type {import('next').NextConfig} */
 const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8080/api';
 const apiOrigin = apiUrl.replace(/\/api$/, '');
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || 'https://examinery.vercel.app';
 
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   env: {
     NEXT_PUBLIC_API_URL: apiUrl,
+    NEXT_PUBLIC_SITE_URL: siteUrl,
   },
   images: {
     remotePatterns: [
