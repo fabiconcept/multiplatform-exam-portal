@@ -72,6 +72,8 @@
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
     },
+    "npmRebuild": false,
+    "nodeGypRebuild": false,
     "publish": {
       "provider": "github",
       "owner": "fabiconcept",
