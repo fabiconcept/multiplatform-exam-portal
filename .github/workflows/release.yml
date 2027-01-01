@@ -38,7 +38,7 @@ jobs:
         run: npm ci
 
       - name: Build workspace packages
-        run: npx turbo run build --filter=@exam-portal/desktop... --output-logs=full
+        run: npm run build -w @exam-portal/types -w @exam-portal/utils -w @exam-portal/api-client
 
       - name: Build desktop installers
         working-directory: apps/desktop

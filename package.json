@@ -1,6 +1,7 @@
 {
   "name": "exam-portal-project",
   "private": true,
+  "packageManager": "npm@10.8.2",
   "workspaces": [
     "apps/*",
     "packages/*"
