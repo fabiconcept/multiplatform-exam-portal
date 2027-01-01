@@ -9,7 +9,7 @@ const navLinks = [
   { href: '/exams', label: 'Exams' },
   { href: '/download', label: 'Download' },
   { href: '/pricing', label: 'Pricing' },
-  { href: '/blog', label: 'Blog' },
+  { href: '/support', label: 'Support' },
 ];
 
 export default function Navbar() {
