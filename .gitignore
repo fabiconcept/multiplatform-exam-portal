@@ -60,3 +60,6 @@ examinery-pack/
 
 # Local API sqlite (dev)
 apps/api/exam.db
+
+# Turbo cache
+.turbo/
