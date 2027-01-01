@@ -8,7 +8,7 @@ const faqs = [
   {
     question: 'What is Examinery?',
     answer:
-      'Examinery is a CBT practice platform built for Nigerian students. It gives you real past questions from JAMB, WAEC, Post-UTME, BECE, and NCEE, with detailed explanations after every answer. You practice under real exam conditions, so nothing surprises you on exam day.',
+      'Examinery is a CBT practice platform built for Nigerian students. It gives you real past questions from JAMB, WAEC, Post-UTME, BECE, NECO, and NCEE, with detailed explanations after every answer. You practice under real exam conditions, so nothing surprises you on exam day.',
   },
   {
     question: 'Is it free?',

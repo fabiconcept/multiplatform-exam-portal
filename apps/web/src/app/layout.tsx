@@ -3,8 +3,7 @@ import { montserrat, montserratDisplay } from '../styles/fonts';
 import '../styles/globals.css';
 import { Providers } from './providers';
 import { ServiceWorkerRegistration, InstallPrompt } from '@/components/pwa';
-
-const SITE_URL = process.env.NEXT_PUBLIC_SITE_URL || 'https://Examinery.com';
+import { SITE_URL } from '@/lib/site';
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -63,8 +62,6 @@ export const viewport: Viewport = {
   themeColor: '#F5C518',
   width: 'device-width',
   initialScale: 1,
-  maximumScale: 1,
-  userScalable: false,
   viewportFit: 'cover',
 };
 

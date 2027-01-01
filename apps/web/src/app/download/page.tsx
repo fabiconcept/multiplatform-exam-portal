@@ -2,11 +2,13 @@ import Link from 'next/link';
 import Navbar from '@/components/landing/Navbar';
 import Footer from '@/components/landing/Footer';
 
+const GITHUB_RELEASES = 'https://github.com/fabiconcept/multiplatform-exam-portal/releases/latest';
+
 const platforms = [
   {
     name: 'Android',
-    description: 'Phones and tablets',
-    version: 'Latest version',
+    description: 'Phones and tablets · Android 5.0+',
+    version: null as string | null,
     size: '25 MB',
     icon: (
       <svg className="w-10 h-10" viewBox="0 0 24 24" fill="currentColor">
@@ -19,59 +21,45 @@ const platforms = [
   },
   {
     name: 'iPhone & iPad',
-    description: 'iOS 14.0 or later',
-    version: 'Latest version',
+    description: 'iOS 15.0 or later',
+    version: null as string | null,
     size: '30 MB',
     icon: (
       <svg className="w-10 h-10" viewBox="0 0 24 24" fill="currentColor">
         <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z" />
       </svg>
     ),
-    href: 'https://apps.apple.com/us/app/Examinery-utme-cbt-practice/id6738136424',
+    href: 'https://apps.apple.com/us/app/examscholars-utme-cbt-practice/id6738136424',
     color: 'bg-neutral-800 hover:bg-neutral-900',
     features: ['iCloud sync', 'Face ID', 'Widget support'],
   },
   {
     name: 'Windows 10/11',
     description: 'Modern Windows PCs',
-    version: 'Latest version',
+    version: null as string | null,
     size: '35 MB',
     icon: (
       <svg className="w-10 h-10" viewBox="0 0 24 24" fill="currentColor">
         <path d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801" />
       </svg>
     ),
-    href: 'https://Examinery.com/Examinery-utme-setup.zip',
+    href: GITHUB_RELEASES,
     color: 'bg-primary-500 hover:bg-primary-600',
     features: ['Full screen mode', 'Keyboard shortcuts', 'Auto save'],
   },
   {
-    name: 'Windows 7/8',
-    description: 'Older Windows PCs',
-    version: 'v1.2.5',
-    size: '28 MB',
-    icon: (
-      <svg className="w-10 h-10" viewBox="0 0 24 24" fill="currentColor">
-        <path d="M0 3.449L9.75 2.1v9.451H0m10.949-9.602L24 0v11.4H10.949M0 12.6h9.75v9.451L0 20.699M10.949 12.6H24V24l-12.9-1.801" />
-      </svg>
-    ),
-    href: 'https://Examinery.com/Examinery-utme-setup-win7.msi',
-    color: 'bg-background-500 hover:bg-background-600',
-    features: ['Legacy support', 'Offline installer', 'Lightweight'],
-  },
-  {
     name: 'macOS',
     description: 'macOS 11.0 or later',
-    version: 'Latest version',
+    version: null as string | null,
     size: '32 MB',
     icon: (
       <svg className="w-10 h-10" viewBox="0 0 24 24" fill="currentColor">
         <path d="M18.71 19.5c-.83 1.24-1.71 2.45-3.05 2.47-1.34.03-1.77-.79-3.29-.79-1.53 0-2 .77-3.27.82-1.31.05-2.3-1.32-3.14-2.53C4.25 17 2.94 12.45 4.7 9.39c.87-1.52 2.43-2.48 4.12-2.51 1.28-.02 2.5.87 3.29.87.78 0 2.26-1.07 3.8-.91.65.03 2.47.26 3.64 1.98-.09.06-2.17 1.28-2.15 3.81.03 3.02 2.65 4.03 2.68 4.04-.03.07-.42 1.44-1.38 2.83M13 3.5c.73-.83 1.94-1.46 2.94-1.5.13 1.17-.34 2.35-1.04 3.19-.69.85-1.83 1.51-2.95 1.42-.15-1.15.41-2.35 1.05-3.11z" />
       </svg>
     ),
-    href: 'https://apps.apple.com/us/app/Examinery-utme-cbt-practice/id6738136424',
+    href: GITHUB_RELEASES,
     color: 'bg-neutral-500 hover:bg-neutral-600',
-    features: ['Retina display', 'Touch Bar support', 'App Store'],
+    features: ['Retina display', 'Touch Bar support', 'Apple Silicon'],
   },
 ];
 
@@ -107,7 +95,7 @@ export default function DownloadPage() {
                     {platform.icon}
                   </div>
                   <div className="text-right">
-                    <p className="text-sm text-neutral-500">{platform.version}</p>
+                    {platform.version && <p className="text-sm text-neutral-500">{platform.version}</p>}
                     <p className="text-sm text-neutral-500">{platform.size}</p>
                   </div>
                 </div>
@@ -145,7 +133,7 @@ export default function DownloadPage() {
               <div>
                 <h3 className="font-semibold text-lg mb-3">Minimum Requirements</h3>
                 <ul className="space-y-2 text-neutral-600">
-                  <li>• Android 5.0+ / iOS 14.0+ / Windows 10+ / macOS 11.0+</li>
+                  <li>• Android 5.0+ / iOS 15.0+ / Windows 10+ / macOS 11.0+</li>
                   <li>• 2 GB RAM</li>
                   <li>• 100 MB free storage</li>
                   <li>• Works offline after download</li>
