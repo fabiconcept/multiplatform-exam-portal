@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import Image from 'next/image';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Suspense } from 'react';
 import { useForm, Controller } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { showToast } from '@/lib/toast';
@@ -11,10 +13,10 @@ import { registerSchema, type RegisterInput } from '@/lib/validations';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { api, type Exam } from '@/lib/api';
 
-export default function RegisterPage() {
+function RegisterForm() {
   const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { register: registerUser, isLoading, error: authError } = useAuthStore();
   const [exams, setExams] = useState<string[]>([]);
 
@@ -34,12 +36,26 @@ export default function RegisterPage() {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    document.title = 'Create account | Examinery';
+  }, []);
+
+  const examParam = searchParams.get('exam');
+  const preselectExam =
+    examParam && exams.length > 0
+      ? exams.find(
+          (e) =>
+            e.toLowerCase() === examParam.toLowerCase() ||
+            e.toLowerCase().includes(examParam.toLowerCase()) ||
+            examParam.toLowerCase().includes(e.toLowerCase().replace(/\s+/g, '-'))
+        ) || ''
+      : '';
+
   const onSubmit = async (data: RegisterInput) => {
-    const { confirmPassword, ...submitData } = data;
-    const loadingToast = showToast.loading('Creating your account...');
+    const loadingToast = showToast.loading('Creating account...');
 
     try {
-      const success = await registerUser(submitData);
+      const success = await registerUser(data);
       showToast.dismiss(loadingToast);
 
       if (success) {
@@ -60,39 +76,50 @@ export default function RegisterPage() {
   return (
     <div className="w-full max-w-5xl mx-auto">
       <div className="grid lg:grid-cols-2 gap-8 items-center">
-        {/* Left - Branding */}
-        <div className="hidden lg:block">
-          <Link href="/" className="inline-flex items-center gap-3 mb-8">
-            <div className="w-14 h-14 bg-primary-500 rounded-2xl flex items-center justify-center">
-              <span className="text-3xl font-bold text-neutral-900">E</span>
-            </div>
-            <span className="text-3xl font-bold text-neutral-900 font-display">Examinery</span>
-          </Link>
-          
-          <h1 className="text-4xl font-display font-bold text-neutral-900 mb-4 leading-tight">
-            Start your{' '}
-            <span className="text-accent-500">exam preparation</span>{' '}
-            journey today.
-          </h1>
-          <p className="text-lg text-neutral-600 mb-8">
-            Join 300,000+ students already using Examinery to ace their exams.
-          </p>
-
-          <div className="space-y-4">
-            {[
-              'Access 10,000+ past questions',
-              'Practice offline without internet',
-              'Track your progress and improve',
-            ].map((feature) => (
-              <div key={feature} className="flex items-center gap-3">
-                <div className="w-6 h-6 bg-success-100 rounded-full flex items-center justify-center">
-                  <svg className="w-4 h-4 text-success-600" fill="currentColor" viewBox="0 0 20 20">
-                    <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                  </svg>
-                </div>
-                <span className="text-neutral-700">{feature}</span>
+        {/* Left - Branding + register.jpg (dark overlay for contrast) */}
+        <div className="hidden lg:block relative rounded-3xl overflow-hidden min-h-[560px]">
+          <Image
+            src="/images/photos/register.jpg"
+            alt="Woman in graduation gown reading in a library"
+            fill
+            sizes="(max-width: 1024px) 0px, 50vw"
+            className="object-cover object-[center_15%]"
+            priority
+          />
+          <div className="absolute inset-0 bg-gradient-to-br from-neutral-900/90 via-neutral-900/75 to-neutral-900/55" />
+          <div className="relative p-10 flex flex-col h-full min-h-[560px]">
+            <Link href="/" className="inline-flex items-center gap-3 mb-8">
+              <div className="w-14 h-14 bg-primary-500 rounded-2xl flex items-center justify-center">
+                <span className="text-3xl font-bold text-neutral-900">E</span>
               </div>
-            ))}
+              <span className="text-3xl font-bold text-white font-display">Examinery</span>
+            </Link>
+
+            <h1 className="text-4xl font-display font-bold text-white mb-4 leading-tight">
+              Start your{' '}
+              <span className="text-primary-300">exam preparation</span>{' '}
+              journey today.
+            </h1>
+            <p className="text-lg text-neutral-200 mb-8">
+              Join thousands of students already using Examinery to ace their exams.
+            </p>
+
+            <div className="space-y-4">
+              {[
+                'Access 10,000+ past questions',
+                'Practice offline without internet',
+                'Track your progress and improve',
+              ].map((feature) => (
+                <div key={feature} className="flex items-center gap-3">
+                  <div className="w-6 h-6 bg-success-500/20 rounded-full flex items-center justify-center">
+                    <svg className="w-4 h-4 text-success-400" fill="currentColor" viewBox="0 0 20 20">
+                      <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                    </svg>
+                  </div>
+                  <span className="text-neutral-100">{feature}</span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
@@ -164,9 +191,10 @@ export default function RegisterPage() {
                 <Controller
                   name="target_exam"
                   control={control}
+                  defaultValue={preselectExam}
                   render={({ field }) => (
                     <Select
-                      value={field.value || ''}
+                      value={field.value || preselectExam || ''}
                       onValueChange={(val) => field.onChange(val || '')}
                       disabled={isLoading}
                     >
@@ -226,47 +254,6 @@ export default function RegisterPage() {
                 )}
               </div>
 
-              <div>
-                <label htmlFor="confirmPassword" className="block text-sm font-medium text-neutral-700 mb-2">
-                  Confirm password
-                </label>
-                <div className="relative">
-                  <input
-                    type={showConfirmPassword ? 'text' : 'password'}
-                    id="confirmPassword"
-                    {...register('confirmPassword')}
-                    disabled={isLoading}
-                    className={`input pr-12 ${errors.confirmPassword ? 'border-error-500 focus:ring-error-500' : ''} ${isLoading ? 'opacity-50 cursor-not-allowed' : ''}`}
-                    placeholder="Confirm your password"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                    disabled={isLoading}
-                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-neutral-400 hover:text-neutral-600 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {showConfirmPassword ? (
-                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-                      </svg>
-                    ) : (
-                      <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-                      </svg>
-                    )}
-                  </button>
-                </div>
-                {errors.confirmPassword && (
-                  <p className="mt-1.5 text-sm text-red-500 flex items-center gap-1">
-                    <svg className="w-3.5 h-3.5" fill="currentColor" viewBox="0 0 20 20">
-                      <path fillRule="evenodd" d="M18 10a8 8 0 11-16 0 8 8 0 0116 0zm-7 4a1 1 0 11-2 0 1 1 0 012 0zm-1-9a1 1 0 00-1 1v4a1 1 0 102 0V6a1 1 0 00-1-1z" clipRule="evenodd" />
-                    </svg>
-                    {errors.confirmPassword.message}
-                  </p>
-                )}
-              </div>
-
               <div className="flex items-start gap-2">
                 <input
                   type="checkbox"
@@ -309,5 +296,19 @@ export default function RegisterPage() {
         </div>
       </div>
     </div>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="min-h-screen flex items-center justify-center">
+          <div className="w-8 h-8 border-4 border-primary-500 border-t-transparent rounded-full animate-spin" />
+        </div>
+      }
+    >
+      <RegisterForm />
+    </Suspense>
   );
 }

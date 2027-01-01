@@ -1,10 +1,11 @@
 import Link from 'next/link';
+import Image from 'next/image';
 import Navbar from '@/components/landing/Navbar';
 import Footer from '@/components/landing/Footer';
 
 const stats = [
-  { value: '300,000+', label: 'Students reached' },
-  { value: '5+', label: 'Exam categories' },
+  { value: 'Thousands', label: 'Students reached' },
+  { value: '6+', label: 'Exam categories' },
   { value: '10,000+', label: 'Past questions' },
   { value: '4.8/5', label: 'App rating' },
 ];
@@ -83,7 +84,7 @@ export default function AboutPage() {
               <p className="text-lg text-neutral-600 mb-6">
                 Examinery was created with a simple mission: to provide every Nigerian student 
                 with access to quality exam preparation materials. We understand the challenges 
-                students face in preparing for important examinations like JAMB, WAEC, BECE, and NCEE.
+                students face in preparing for important examinations like JAMB, WAEC, Post-UTME, BECE, NECO, and NCEE.
               </p>
               <p className="text-lg text-neutral-600 mb-6">
                 Our platform simulates real exam conditions, helping students build confidence 
@@ -97,15 +98,17 @@ export default function AboutPage() {
               </p>
             </div>
             <div className="relative rounded-3xl overflow-hidden shadow-lg min-h-[320px]">
-              <img
-                src="/images/photos/success.jpg"
-                alt="Students celebrating exam success"
-                className="absolute inset-0 w-full h-full object-cover"
+              <Image
+                src="/images/photos/celebrating.jpg"
+                alt="Graduate celebrating with her cap in the air"
+                fill
+                sizes="(max-width: 1024px) 100vw, 50vw"
+                className="object-cover object-[center_20%]"
               />
               <div className="absolute inset-0 bg-gradient-to-t from-neutral-900/70 via-transparent to-transparent" />
               <div className="absolute bottom-0 left-0 right-0 p-6">
                 <p className="text-white font-semibold text-lg">Real students. Real results.</p>
-                <p className="text-white/80 text-sm">Join 300,000+ learners preparing smarter with Examinery.</p>
+                <p className="text-white/80 text-sm">Join thousands of learners preparing smarter with Examinery.</p>
               </div>
               <div className="absolute top-4 right-4 grid grid-cols-2 gap-3 bg-white/95 rounded-2xl p-4 shadow-xl">
                 {stats.map((stat) => (
@@ -163,7 +166,7 @@ export default function AboutPage() {
               Ready to start your exam preparation journey?
             </h2>
             <p className="text-neutral-400 mb-6">
-              Join 300,000+ students already using Examinery
+              Join thousands of students already using Examinery
             </p>
             <div className="flex flex-col sm:flex-row gap-4 justify-center">
               <Link

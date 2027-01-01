@@ -1,52 +1,50 @@
+import Image from 'next/image';
+
 const testimonials = [
   {
     name: 'Chukwu Vincent',
+    initials: 'CV',
     exam: 'JAMB/UTME',
-    avatar: 'CV',
     rating: 5,
     quote:
       'I scored 287 in JAMB. Before Examinery, I was scoring below 200 in practice. The detailed explanations after each question taught me things my textbook could not explain simply.',
   },
   {
     name: 'Adewale Opeyemi',
+    initials: 'AO',
     exam: 'WAEC/SSCE',
-    avatar: 'AO',
     rating: 5,
     quote:
       'I used Examinery for three months before WAEC. I got distinctions in Mathematics, English, Physics, and Chemistry. The exam mode prepared me for the real thing. I felt no pressure on exam day.',
   },
   {
     name: 'Obianuju Onu',
+    initials: 'OO',
     exam: 'JAMB/UTME',
-    avatar: 'OO',
     rating: 5,
     quote:
       'What I love about Examinery is that I was not just memorizing answers. I was understanding the concepts. When I saw similar questions in the real exam, I knew how to solve them, not just guess.',
   },
   {
     name: 'Usman Abdusalam',
+    initials: 'UA',
     exam: 'Post-UTME',
-    avatar: 'UA',
     rating: 5,
     quote:
       'The timed exam mode forced me to work faster. Before Examinery, I could barely finish 50 questions in an hour. After two months of practice, I was finishing with time to spare. My Post-UTME score went up by 40 points.',
   },
 ];
 
-const avatarColors = [
-  'bg-primary-500',
-  'bg-accent-500',
-  'bg-success-500',
-  'bg-warning-500',
-];
-
 export default function Testimonials() {
   return (
     <section className="relative py-16 md:py-24 bg-background-100 overflow-hidden">
-      <img
+      {/* celebrating.jpg — section before testimonials (ExamCategories sits above; decorative only) */}
+      <Image
         src="/images/photos/celebrating.jpg"
         alt=""
-        className="absolute inset-0 w-full h-full object-cover opacity-[0.1] pointer-events-none"
+        fill
+        sizes="100vw"
+        className="object-cover object-[center_20%] opacity-[0.08] pointer-events-none"
         aria-hidden="true"
       />
       <div className="section-container relative">
@@ -63,7 +61,7 @@ export default function Testimonials() {
 
         {/* Testimonial Cards */}
         <div className="grid md:grid-cols-2 gap-6">
-          {testimonials.map((testimonial, index) => (
+          {testimonials.map((testimonial) => (
             <div
               key={testimonial.name}
               className="bg-white rounded-2xl p-6 md:p-8 shadow-sm hover:shadow-md transition-shadow"
@@ -96,14 +94,13 @@ export default function Testimonials() {
                 &ldquo;{testimonial.quote}&rdquo;
               </p>
 
-              {/* Author */}
+              {/* Author — initials only (stock faces never attach to testimonials) */}
               <div className="flex items-center gap-3">
                 <div
-                  className={`w-11 h-11 rounded-full flex items-center justify-center text-white text-sm font-semibold ${
-                    avatarColors[index % avatarColors.length]
-                  }`}
+                  className="w-11 h-11 rounded-full bg-primary-100 text-primary-700 flex items-center justify-center text-sm font-bold border-2 border-neutral-100"
+                  aria-hidden="true"
                 >
-                  {testimonial.avatar}
+                  {testimonial.initials}
                 </div>
                 <div>
                   <p className="font-semibold text-neutral-900">
@@ -116,21 +113,29 @@ export default function Testimonials() {
           ))}
         </div>
 
-        {/* Social Proof */}
+        {/* Social Proof — decorative photo stack only, not customer identities */}
         <div className="mt-12 text-center">
           <div className="inline-flex items-center gap-4 bg-white px-6 py-4 rounded-2xl shadow-sm">
-            <div className="flex -space-x-2">
-              {avatarColors.map((color, i) => (
-                <div
-                  key={i}
-                  className={`w-9 h-9 rounded-full flex items-center justify-center text-white text-xs font-semibold border-2 border-white ${color}`}
-                >
-                  {['CV', 'AO', 'OO', 'UA'][i]}
+            <div className="flex -space-x-2" aria-hidden="true">
+              {[
+                '/images/photos/studying.jpg',
+                '/images/photos/reading.jpg',
+                '/images/photos/student-happy.jpg',
+                '/images/photos/celebrating.jpg',
+              ].map((src) => (
+                <div key={src} className="w-9 h-9 rounded-full overflow-hidden border-2 border-white bg-primary-100">
+                  <Image
+                    src={src}
+                    alt=""
+                    width={36}
+                    height={36}
+                    className="w-full h-full object-cover object-[center_18%]"
+                  />
                 </div>
               ))}
             </div>
             <div className="text-left">
-              <p className="font-semibold text-neutral-900 text-sm">300,000+ students trust Examinery</p>
+              <p className="font-semibold text-neutral-900 text-sm">Thousands of students trust Examinery</p>
               <p className="text-xs text-neutral-500">Join them, start practicing today</p>
             </div>
           </div>

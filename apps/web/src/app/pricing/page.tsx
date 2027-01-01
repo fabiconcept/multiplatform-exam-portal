@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import Image from 'next/image';
 import Navbar from '@/components/landing/Navbar';
 import Footer from '@/components/landing/Footer';
 import { formatPrice } from '@/lib/constants';
@@ -14,7 +15,6 @@ const plans = [
       'Basic performance tracking',
       'Study mode access',
       'Single device',
-      'Community forum access',
     ],
     cta: 'Start for free',
     href: '/register',
@@ -56,7 +56,7 @@ const faqs = [
   },
   {
     question: 'Can I use premium on multiple devices?',
-    answer: 'Yes, your premium subscription works across all your devices - Android, iOS, Windows, and Mac.',
+    answer: 'Yes, your premium works across all your devices - Android, iOS, Windows, and Mac.',
   },
   {
     question: 'Is there a student discount?',
@@ -83,65 +83,83 @@ export default function PricingPage() {
           </div>
         </div>
 
-        {/* Pricing Cards */}
+        {/* Pricing Cards + photo (hidden <768px so price stays first) */}
         <div className="section-container mb-16">
-          <div className="grid md:grid-cols-2 gap-8 max-w-4xl mx-auto">
-            {plans.map((plan) => (
-              <div
-                key={plan.name}
-                className={`rounded-3xl p-8 ${
-                  plan.popular
-                    ? 'bg-neutral-900 text-white ring-4 ring-primary-500'
-                    : 'bg-white border-2 border-neutral-200'
-                }`}
-              >
-                {plan.popular && (
-                  <span className="inline-block bg-primary-500 text-neutral-900 text-sm font-semibold px-3 py-1 rounded-full mb-4">
-                    Most Popular
-                  </span>
-                )}
-                <h3 className={`text-2xl font-bold mb-2 ${plan.popular ? 'text-white' : 'text-neutral-900'}`}>
-                  {plan.name}
-                </h3>
-                <div className="flex items-baseline gap-1 mb-2">
-                  <span className="text-4xl font-bold">{plan.price}</span>
-                  <span className={`text-sm ${plan.popular ? 'text-neutral-400' : 'text-neutral-500'}`}>
-                    / {plan.period}
-                  </span>
-                </div>
-                <p className={`mb-6 ${plan.popular ? 'text-neutral-400' : 'text-neutral-600'}`}>
-                  {plan.description}
-                </p>
-                <ul className="space-y-3 mb-8">
-                  {plan.features.map((feature) => (
-                    <li key={feature} className="flex items-start gap-3">
-                      <svg
-                        className={`w-5 h-5 mt-0.5 flex-shrink-0 ${
-                          plan.popular ? 'text-primary-500' : 'text-success-500'
-                        }`}
-                        fill="currentColor"
-                        viewBox="0 0 20 20"
-                      >
-                        <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
-                      </svg>
-                      <span className={plan.popular ? 'text-neutral-300' : 'text-neutral-600'}>
-                        {feature}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <Link
-                  href={plan.href}
-                  className={`w-full py-4 rounded-full font-semibold text-center transition-all duration-200 inline-flex items-center justify-center ${
+          <div className="grid md:grid-cols-[1fr_280px] gap-8 max-w-5xl mx-auto items-start">
+            <div className="grid md:grid-cols-2 gap-8">
+              {plans.map((plan) => (
+                <div
+                  key={plan.name}
+                  className={`rounded-3xl p-8 ${
                     plan.popular
-                      ? 'bg-primary-500 text-neutral-900 hover:bg-primary-400'
-                      : 'bg-neutral-900 text-white hover:bg-neutral-800'
+                      ? 'bg-neutral-900 text-white ring-4 ring-primary-500'
+                      : 'bg-white border-2 border-neutral-200'
                   }`}
                 >
-                  {plan.cta}
-                </Link>
+                  {plan.popular && (
+                    <span className="inline-block bg-primary-500 text-neutral-900 text-sm font-semibold px-3 py-1 rounded-full mb-4">
+                      Most Popular
+                    </span>
+                  )}
+                  <h3 className={`text-2xl font-bold mb-2 ${plan.popular ? 'text-white' : 'text-neutral-900'}`}>
+                    {plan.name}
+                  </h3>
+                  <div className="flex items-baseline gap-1 mb-2">
+                    <span className="text-4xl font-bold">{plan.price}</span>
+                    <span className={`text-sm ${plan.popular ? 'text-neutral-400' : 'text-neutral-500'}`}>
+                      / {plan.period}
+                    </span>
+                  </div>
+                  <p className={`mb-6 ${plan.popular ? 'text-neutral-400' : 'text-neutral-600'}`}>
+                    {plan.description}
+                  </p>
+                  <ul className="space-y-3 mb-8">
+                    {plan.features.map((feature) => (
+                      <li key={feature} className="flex items-start gap-3">
+                        <svg
+                          className={`w-5 h-5 mt-0.5 flex-shrink-0 ${
+                            plan.popular ? 'text-primary-500' : 'text-success-500'
+                          }`}
+                          fill="currentColor"
+                          viewBox="0 0 20 20"
+                        >
+                          <path fillRule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clipRule="evenodd" />
+                        </svg>
+                        <span className={plan.popular ? 'text-neutral-300' : 'text-neutral-600'}>
+                          {feature}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <Link
+                    href={plan.href}
+                    className={`w-full py-4 rounded-full font-semibold text-center transition-all duration-200 inline-flex items-center justify-center ${
+                      plan.popular
+                        ? 'bg-primary-500 text-neutral-900 hover:bg-primary-400'
+                        : 'bg-neutral-900 text-white hover:bg-neutral-800'
+                    }`}
+                  >
+                    {plan.cta}
+                  </Link>
+                </div>
+              ))}
+            </div>
+
+            {/* pricing.jpg — desktop only, beside plans */}
+            <div className="hidden md:block relative rounded-3xl overflow-hidden shadow-lg min-h-[480px]">
+              <Image
+                src="/images/photos/pricing.jpg"
+                alt="Graduate in cap and gown seated for a portrait"
+                fill
+                sizes="280px"
+                className="object-cover object-[center_15%]"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-neutral-900/70 via-transparent to-transparent" />
+              <div className="absolute bottom-0 left-0 right-0 p-5">
+                <p className="text-white font-semibold">One payment. Lifetime access.</p>
+                <p className="text-white/80 text-sm mt-1">{formatPrice()} premium — no renewals.</p>
               </div>
-            ))}
+            </div>
           </div>
         </div>
 
@@ -195,7 +213,7 @@ export default function PricingPage() {
               Ready to start practicing?
             </h2>
             <p className="text-neutral-400 mb-6">
-              Join 300,000+ students already using Examinery
+              Join thousands of students already using Examinery
             </p>
             <Link
               href="/register"

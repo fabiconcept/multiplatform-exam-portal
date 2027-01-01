@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { publicExamApi, Exam } from '@/lib/api';
 
 const colorClasses: Record<string, { bg: string; text: string; hover: string }> = {
@@ -46,8 +47,8 @@ const defaultLogos: Record<string, string> = {
   jamb: '/images/jamb.webp',
   waec: '/images/waec.png',
   neco: '/images/neco.webp',
-  postutme: '/images/post utme.webp',
-  'post-utme': '/images/post utme.webp',
+  postutme: '/images/post-utme.webp',
+  'post-utme': '/images/post-utme.webp',
   ncee: '/images/ncee.webp',
   bece: '/images/neco.webp',
 };
@@ -79,17 +80,27 @@ function ExamIcon({ iconUrl, name, slug }: { iconUrl?: string; name: string; slu
 export default function ExamCategories() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
   useEffect(() => {
     publicExamApi.listExams()
       .then(res => setExams(res.exams || []))
-      .catch(() => {})
+      .catch(() => setError(true))
       .finally(() => setLoading(false));
   }, []);
 
   return (
-    <section className="py-16 md:py-24 bg-white">
-      <div className="section-container">
+    <section className="relative py-16 md:py-24 bg-white overflow-hidden">
+      {/* celebrating.jpg — section before testimonials */}
+      <Image
+        src="/images/photos/celebrating.jpg"
+        alt=""
+        fill
+        sizes="100vw"
+        className="object-cover object-[center_15%] opacity-[0.06] pointer-events-none"
+        aria-hidden="true"
+      />
+      <div className="section-container relative">
         {/* Section Header */}
         <div className="text-center mb-12 md:mb-16">
           <span className="badge-primary mb-4 inline-block">Exam Categories</span>
@@ -103,7 +114,7 @@ export default function ExamCategories() {
 
         {/* Exam Cards */}
         {loading ? (
-          <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">
+          <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6" aria-busy="true" aria-label="Loading exams">
             {[1, 2, 3, 4, 5].map(i => (
               <div key={i} className="card-hover text-center animate-pulse">
                 <div className="w-16 h-16 mx-auto mb-4 rounded-2xl bg-neutral-100" />
@@ -111,6 +122,24 @@ export default function ExamCategories() {
                 <div className="h-4 bg-neutral-100 rounded w-full" />
               </div>
             ))}
+          </div>
+        ) : error ? (
+          <div className="text-center py-16">
+            <p className="text-neutral-600 text-lg mb-4">We couldn&apos;t load exams right now.</p>
+            <button
+              type="button"
+              onClick={() => { setLoading(true); setError(false); publicExamApi.listExams()
+                .then(res => setExams(res.exams || []))
+                .catch(() => setError(true))
+                .finally(() => setLoading(false)); }}
+              className="btn-outline px-6 py-3"
+            >
+              Try again
+            </button>
+          </div>
+        ) : exams.length === 0 ? (
+          <div className="text-center py-16">
+            <p className="text-neutral-500 text-lg">No exams available yet. Check back soon!</p>
           </div>
         ) : (
           <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-6">

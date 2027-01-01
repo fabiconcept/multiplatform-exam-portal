@@ -1,3 +1,5 @@
+import Image from 'next/image';
+
 const features = [
   {
     title: 'Know your score the moment you finish',
@@ -43,8 +45,17 @@ const features = [
 
 export default function Features() {
   return (
-    <section className="py-16 md:py-24 bg-white">
-      <div className="section-container">
+    <section className="relative py-16 md:py-24 bg-white overflow-hidden">
+      {/* reading.jpg — section before How It Works */}
+      <Image
+        src="/images/photos/reading.jpg"
+        alt=""
+        fill
+        sizes="100vw"
+        className="object-cover object-[center_25%] opacity-[0.07] pointer-events-none"
+        aria-hidden="true"
+      />
+      <div className="section-container relative">
         {/* Section Header */}
         <div className="text-center mb-12 md:mb-16">
           <span className="badge-primary mb-4 inline-block">Why Examinery</span>
@@ -61,7 +72,7 @@ export default function Features() {
           {features.map((feature, index) => (
             <div
               key={feature.title}
-              className="card-hover group"
+              className="card-hover group bg-white/80 backdrop-blur-sm"
             >
               <div
                 className={`w-14 h-14 rounded-2xl flex items-center justify-center mb-5 transition-colors ${
@@ -84,10 +95,12 @@ export default function Features() {
 
         {/* Feature Highlight */}
         <div className="mt-16 relative overflow-hidden rounded-3xl bg-gradient-to-br from-primary-500 to-primary-600">
-          <img
+          <Image
             src="/images/photos/exam-writing.jpg"
-            alt="Student writing an exam"
-            className="absolute inset-0 w-full h-full object-cover object-center opacity-25 mix-blend-multiply pointer-events-none"
+            alt="Students writing an exam in a classroom"
+            fill
+            sizes="(max-width: 768px) 100vw, 1100px"
+            className="object-cover object-center opacity-25 mix-blend-multiply pointer-events-none"
             aria-hidden="true"
           />
           <div className="relative grid md:grid-cols-2 gap-8 items-center p-8 md:p-12">

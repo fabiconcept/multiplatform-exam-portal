@@ -48,3 +48,8 @@ apps/mobile/release/
 admin-todo.md
 .vercel
 Examinery-*.zip
+
+# Photo staging (OPENCODE Phase 1)
+photo-backup/
+photo-preview.html
+examinery-pack/

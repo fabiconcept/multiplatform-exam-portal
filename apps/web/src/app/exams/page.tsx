@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import Navbar from '@/components/landing/Navbar';
 import Footer from '@/components/landing/Footer';
 import { publicExamApi, Exam } from '@/lib/api';
@@ -40,36 +41,54 @@ function ExamIcon({ iconUrl, name }: { iconUrl?: string; name: string }) {
 export default function ExamsPage() {
   const [exams, setExams] = useState<Exam[]>([]);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(false);
 
-  useEffect(() => {
+  const load = () => {
+    setLoading(true);
+    setError(false);
     publicExamApi.listExams()
       .then(res => setExams(res.exams || []))
-      .catch(() => {})
+      .catch(() => setError(true))
       .finally(() => setLoading(false));
-  }, []);
+  };
+
+  useEffect(load, []);
 
   return (
     <>
       <Navbar />
       <main className="pt-28 pb-16 md:pt-36 md:pb-24">
-        {/* Header */}
-        <div className="bg-primary-500 py-16 md:py-24 mb-16">
-          <div className="section-container text-center">
-            <span className="badge bg-white/30 text-[#2A241E] mb-4 inline-block">Exam Categories</span>
-            <h1 className="text-4xl md:text-5xl lg:text-6xl font-display font-bold text-[#2A241E] mb-6">
-              Prepare for every exam
-            </h1>
-            <p className="text-lg md:text-xl text-[#3C332B] max-w-2xl mx-auto">
-              Choose your exam category and start practicing with thousands of past questions,
-              detailed explanations, and realistic CBT simulations.
-            </p>
+        {/* Header — exams-header.jpg: 16:9 mobile, 21:9 desktop */}
+        <div className="relative mb-16 overflow-hidden">
+          <div className="relative w-full aspect-[16/9] sm:aspect-[21/9] max-h-[420px]">
+            <Image
+              src="/images/photos/exams-header.jpg"
+              alt="Students in a learning session in a classroom"
+              fill
+              sizes="100vw"
+              priority
+              className="object-cover object-[center_30%]"
+            />
+            <div className="absolute inset-0 bg-gradient-to-r from-neutral-900/85 via-neutral-900/65 to-neutral-900/40" />
+          </div>
+          <div className="absolute inset-0 flex items-center">
+            <div className="section-container text-center w-full">
+              <span className="badge bg-white/20 text-white mb-4 inline-block">Exam Categories</span>
+              <h1 className="text-4xl md:text-5xl lg:text-6xl font-display font-bold text-white mb-6">
+                Prepare for every exam
+              </h1>
+              <p className="text-lg md:text-xl text-neutral-200 max-w-2xl mx-auto">
+                Choose your exam category and start practicing with thousands of past questions,
+                detailed explanations, and realistic CBT simulations.
+              </p>
+            </div>
           </div>
         </div>
 
         {/* Exam Cards */}
         <div className="section-container">
           {loading ? (
-            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8">
+            <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-8" aria-busy="true" aria-label="Loading exams">
               {[1, 2, 3].map(i => (
                 <div key={i} className="bg-white rounded-3xl p-8 border-2 border-neutral-200 animate-pulse">
                   <div className="w-16 h-16 rounded-2xl bg-neutral-100 mb-6" />
@@ -79,6 +98,13 @@ export default function ExamsPage() {
                   <div className="h-4 bg-neutral-100 rounded w-4/5" />
                 </div>
               ))}
+            </div>
+          ) : error ? (
+            <div className="text-center py-16">
+              <p className="text-neutral-600 text-lg mb-4">We couldn&apos;t load exams right now.</p>
+              <button type="button" onClick={load} className="btn-outline px-6 py-3">
+                Try again
+              </button>
             </div>
           ) : exams.length === 0 ? (
             <div className="text-center py-16">

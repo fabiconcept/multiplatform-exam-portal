@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
 import { useForm } from 'react-hook-form';
@@ -84,35 +85,46 @@ function LoginForm() {
   return (
     <div className="w-full max-w-5xl mx-auto">
       <div className="grid lg:grid-cols-2 gap-8 items-center">
-        {/* Left - Branding */}
-        <div className="hidden lg:block">
-          <Link href="/" className="inline-flex items-center gap-3 mb-8">
-            <div className="w-14 h-14 bg-primary-500 rounded-2xl flex items-center justify-center">
-              <span className="text-3xl font-bold text-neutral-900">E</span>
-            </div>
-            <span className="text-3xl font-bold text-neutral-900 font-display">Examinery</span>
-          </Link>
-          
-          <h1 className="text-4xl font-display font-bold text-neutral-900 mb-4 leading-tight">
-            Prepare smarter.{' '}
-            <span className="text-accent-500">Practise confidently.</span>
-          </h1>
-          <p className="text-lg text-neutral-600 mb-8">
-            Sign in to access thousands of past questions, track your progress, and excel in your exams.
-          </p>
+        {/* Left - Branding + register.jpg side panel */}
+        <div className="hidden lg:block relative rounded-3xl overflow-hidden min-h-[560px]">
+          <Image
+            src="/images/photos/register.jpg"
+            alt="Woman in graduation gown reading in a library"
+            fill
+            sizes="(max-width: 1024px) 0px, 50vw"
+            className="object-cover object-[center_15%]"
+            priority
+          />
+          <div className="absolute inset-0 bg-gradient-to-br from-neutral-900/90 via-neutral-900/75 to-neutral-900/55" />
+          <div className="relative p-10 flex flex-col h-full min-h-[560px]">
+            <Link href="/" className="inline-flex items-center gap-3 mb-8">
+              <div className="w-14 h-14 bg-primary-500 rounded-2xl flex items-center justify-center">
+                <span className="text-3xl font-bold text-neutral-900">E</span>
+              </div>
+              <span className="text-3xl font-bold text-white font-display">Examinery</span>
+            </Link>
 
-          <div className="grid grid-cols-3 gap-4">
-            <div className="bg-white rounded-2xl p-4 text-center shadow-sm">
-              <p className="text-2xl font-bold text-primary-500">300K+</p>
-              <p className="text-xs text-neutral-500">Students</p>
-            </div>
-            <div className="bg-white rounded-2xl p-4 text-center shadow-sm">
-              <p className="text-2xl font-bold text-accent-500">10K+</p>
-              <p className="text-xs text-neutral-500">Questions</p>
-            </div>
-            <div className="bg-white rounded-2xl p-4 text-center shadow-sm">
-              <p className="text-2xl font-bold text-success-500">5+</p>
-              <p className="text-xs text-neutral-500">Exams</p>
+            <h1 className="text-4xl font-display font-bold text-white mb-4 leading-tight">
+              Prepare smarter.{' '}
+              <span className="text-primary-300">Practise confidently.</span>
+            </h1>
+            <p className="text-lg text-neutral-200 mb-8">
+              Sign in to access thousands of past questions, track your progress, and excel in your exams.
+            </p>
+
+            <div className="grid grid-cols-3 gap-4 mt-auto">
+              <div className="bg-white/10 backdrop-blur rounded-2xl p-4 text-center border border-white/10">
+                <p className="text-2xl font-bold text-primary-300">300K+</p>
+                <p className="text-xs text-neutral-300">Students</p>
+              </div>
+              <div className="bg-white/10 backdrop-blur rounded-2xl p-4 text-center border border-white/10">
+                <p className="text-2xl font-bold text-accent-300">10K+</p>
+                <p className="text-xs text-neutral-300">Questions</p>
+              </div>
+              <div className="bg-white/10 backdrop-blur rounded-2xl p-4 text-center border border-white/10">
+                <p className="text-2xl font-bold text-success-300">5+</p>
+                <p className="text-xs text-neutral-300">Exams</p>
+              </div>
             </div>
           </div>
         </div>

@@ -1,10 +1,11 @@
 import Link from 'next/link';
+import Image from 'next/image';
 
 const steps = [
   {
     number: '01',
     title: 'Pick your exam',
-    description: 'JAMB, WAEC, Post-UTME, BECE, or NCEE, choose the exam you are preparing for. We cover all major Nigerian exams.',
+    description: 'JAMB, WAEC, Post-UTME, BECE, NECO, or NCEE, choose the exam you are preparing for. We cover all major Nigerian exams.',
     icon: (
       <svg className="w-7 h-7" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
@@ -46,12 +47,6 @@ const steps = [
 export default function HowItWorks() {
   return (
     <section className="relative py-16 md:py-24 bg-background-100 overflow-hidden">
-      <img
-        src="/images/photos/reading.jpg"
-        alt=""
-        className="absolute inset-0 w-full h-full object-cover opacity-[0.12] pointer-events-none"
-        aria-hidden="true"
-      />
       <div className="section-container relative">
         {/* Section Header */}
         <div className="text-center mb-12 md:mb-16">
@@ -64,38 +59,43 @@ export default function HowItWorks() {
           </p>
         </div>
 
-        {/* Steps */}
-        <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-6 lg:gap-8">
-          {steps.map((step, index) => (
-            <div key={step.number} className="relative">
-              {/* Connector Line */}
-              {index < steps.length - 1 && (
-                <div className="hidden lg:block absolute top-10 left-[calc(50%+36px)] w-[calc(100%-72px)] h-0.5">
-                  <div className="w-full h-full bg-primary-200 relative">
-                    <div className="absolute right-0 top-1/2 -translate-y-1/2 w-2 h-2 bg-primary-300 rounded-full" />
-                  </div>
-                </div>
-              )}
-
-              <div className="card-hover text-center relative bg-white">
-                {/* Step Number */}
-                <div className="w-20 h-20 mx-auto mb-5 bg-primary-50 rounded-2xl flex items-center justify-center relative">
-                  {step.icon}
-                  <span className="absolute -top-2 -right-2 w-7 h-7 bg-primary-500 rounded-full flex items-center justify-center text-xs font-bold text-[#2A241E] shadow-md">
-                    {step.number}
-                  </span>
-                </div>
-
-                {/* Content */}
-                <h3 className="text-lg font-semibold text-neutral-900 mb-2">
-                  {step.title}
-                </h3>
-                <p className="text-sm text-neutral-600 leading-relaxed px-2">
-                  {step.description}
-                </p>
-              </div>
+        {/* Mobile: photo above steps (4:3); Desktop: photo 40% | steps 60% */}
+        <div className="grid lg:grid-cols-[2fr_3fr] gap-8 lg:gap-12 items-start">
+          <div className="lg:order-1 order-1">
+            <div className="relative aspect-[4/3] lg:aspect-auto lg:h-full lg:min-h-[420px] rounded-3xl overflow-hidden shadow-lg">
+              <Image
+                src="/images/photos/how-it-works.jpg"
+                alt="Young man reading with books and a tablet"
+                fill
+                sizes="(max-width: 1024px) 100vw, 40vw"
+                className="object-cover object-[center_18%]"
+              />
             </div>
-          ))}
+          </div>
+
+          <div className="lg:order-2 order-2 grid sm:grid-cols-2 gap-6 lg:gap-8">
+            {steps.map((step) => (
+              <div key={step.number} className="relative">
+                <div className="card-hover text-center relative bg-white h-full">
+                  {/* Step Number */}
+                  <div className="w-20 h-20 mx-auto mb-5 bg-primary-50 rounded-2xl flex items-center justify-center relative">
+                    {step.icon}
+                    <span className="absolute -top-2 -right-2 w-7 h-7 bg-primary-500 rounded-full flex items-center justify-center text-xs font-bold text-[#2A241E] shadow-md">
+                      {step.number}
+                    </span>
+                  </div>
+
+                  {/* Content */}
+                  <h3 className="text-lg font-semibold text-neutral-900 mb-2">
+                    {step.title}
+                  </h3>
+                  <p className="text-sm text-neutral-600 leading-relaxed px-2 pb-2">
+                    {step.description}
+                  </p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
 
         {/* CTA */}
